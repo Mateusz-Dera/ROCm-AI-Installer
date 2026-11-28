@@ -226,27 +226,14 @@ wait_for_http_or_abort() {
     esac
 }
 
+# rocm-smi is gone since ROCm 10.1; amd-smi's JSON is parsed with the container's python3
 container_gpus() {
-    ctr "rocm-smi --showproductname 2>/dev/null" | awk '
-        /^GPU\[/ {
-            idx = $0; sub(/^GPU\[/, "", idx); sub(/\].*/, "", idx)
-            line = $0
-            if (line ~ /Card Series:/) {
-                sub(/.*Card Series:[ \t]*/, "", line)
-                sub(/[ \t]+$/, "", line)
-                series[idx] = line
-            } else if (line ~ /GFX Version:/) {
-                sub(/.*GFX Version:[ \t]*/, "", line)
-                sub(/[ \t]+$/, "", line)
-                gfx[idx] = line
-            }
-            if (idx + 0 > max) max = idx + 0
-        }
-        END {
-            for (i = 0; i <= max; i++)
-                if (i in series)
-                    printf "%d|%s|%s\n", i, series[i], (i in gfx ? gfx[i] : "?")
-        }'
+    ctr "amd-smi static --asic --json 2>/dev/null | python3 -c '
+import json, sys
+for g in json.load(sys.stdin).get(\"gpu_data\", []):
+    a = g.get(\"asic\", {})
+    print(\"%s|%s|%s\" % (g[\"gpu\"], a.get(\"market_name\", \"?\"), a.get(\"target_graphics_version\", \"?\")))
+'"
 }
 
 select_test_gpu() {
@@ -291,8 +278,16 @@ select_test_gpu() {
 select_test_gpu
 
 gpu_pids() {
-    ctr "rocm-smi --showpids 2>/dev/null" \
-        | awk '$1 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && $4 > 0 {print $1, $4}'
+    ctr "amd-smi process --json 2>/dev/null | python3 -c '
+import json, sys
+for g in json.load(sys.stdin):
+    for p in g.get(\"process_list\", []):
+        i = p.get(\"process_info\")
+        if isinstance(i, dict):
+            v = i.get(\"memory_usage\", {}).get(\"vram_mem\", {}).get(\"value\", 0)
+            if isinstance(v, int) and v > 0:
+                print(i[\"pid\"], v)
+'"
 }
 
 _drm_vram_kib() {
@@ -328,7 +323,7 @@ require_gpu_process() {
     local mib; mib=$(gpu_vram_mib "$proc_pat")
 
     if [ "${mib:-0}" -le 0 ] 2>/dev/null; then
-        dump_lines "rocm-smi --showpids 2>/dev/null"
+        dump_lines "amd-smi process 2>/dev/null"
         abort "${label}: no process matching '${proc_pat}' holds VRAM - not running on the GPU"
     fi
     pass "${label}: running on the GPU (${mib} MB VRAM)"

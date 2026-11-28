@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torch_scatter"
+version = "2.1.2+rocm.shim"
+description = "Pure-PyTorch stand-in for the torch_scatter functions LATO.2 uses (ROCm)"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["torch_scatter*"]

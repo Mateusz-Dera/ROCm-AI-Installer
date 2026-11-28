@@ -18,6 +18,20 @@ try:
 except ImportError:
     spaces = type('', (), {'GPU': lambda *a, **kw: lambda f: f})()
 
+# torch 2.13+rocm10.1: the fused attention kernels fail on head sizes above 256 instead of
+# falling back, and the VAE mid block attends with a single wide head - route those to the math kernel
+_sdpa = torch.nn.functional.scaled_dot_product_attention
+
+
+def _sdpa_rocm(*args, **kwargs):
+    if (args[0] if args else kwargs['query']).shape[-1] > 256:
+        with sdpa_kernel(SDPBackend.MATH):
+            return _sdpa(*args, **kwargs)
+    return _sdpa(*args, **kwargs)
+
+
+torch.nn.functional.scaled_dot_product_attention = _sdpa_rocm
+
 from diffusers import Krea2Pipeline, Krea2Transformer2DModel, BitsAndBytesConfig
 from diffusers.pipelines.krea2.pipeline_krea2 import retrieve_timesteps
 from diffusers.pipelines.stable_diffusion.safety_checker import StableDiffusionSafetyChecker

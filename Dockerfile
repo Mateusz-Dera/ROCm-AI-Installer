@@ -65,17 +65,18 @@ RUN echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/amdrocm.gpg] https://stabl
 RUN apt-get update
 
 ARG TARGET_GFX_ALL=gfx1100
+ARG ROCM_VERSION=10.1
 
 RUN set -eu; \
     pkgs=""; \
     for arch in $(echo "$TARGET_GFX_ALL" | tr ';' ' '); do \
-        pkgs="$pkgs amdrocm10.0-$arch amdrocm-core-dev10.0-$arch"; \
+        pkgs="$pkgs amdrocm${ROCM_VERSION}-$arch amdrocm-core-dev${ROCM_VERSION}-$arch"; \
     done; \
     echo "ROCm packages:$pkgs"; \
-    apt-get install -y $pkgs
+    apt-get update && apt-get install -y $pkgs
 
 RUN for d in bin lib include share libexec; do \
-        [ -d "/opt/rocm/core-10.0/$d" ] && ln -sfn "core-10.0/$d" "/opt/rocm/$d"; \
+        [ -d "/opt/rocm/core-${ROCM_VERSION}/$d" ] && ln -sfn "core-${ROCM_VERSION}/$d" "/opt/rocm/$d"; \
     done; true
 
 # Vulkan

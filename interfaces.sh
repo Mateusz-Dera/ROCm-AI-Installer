@@ -62,6 +62,10 @@ basic_venv(){
     podman exec -it rocm bash -c "cd /AI/$FOLDER && uv venv --python $PYTHON"
 }
 
+# torch for applications without a pinned list. 2.14 has no stable torchvision on AMD's index yet
+ROCM_TORCH="2.13.0+rocm10.1.0"
+ROCM_TORCHVISION="0.28.0+rocm10.1.0"
+
 ROCM_WHEEL_ARCHS="gfx1010 gfx1011 gfx1012 gfx1030 gfx1031 gfx1032 gfx1033 \
 gfx1034 gfx1035 gfx1036 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 \
 gfx1152 gfx1153 gfx1200 gfx1201 gfx908 gfx90a gfx942 gfx950"
@@ -110,6 +114,36 @@ basic_requirements(){
 
     local REQ_TMP
     REQ_TMP=$(mktemp)
+
+    # Used by automatic_tests/update_requirements.sh: install the application's own
+    # requirements (or the names from our list when it has none) at the newest versions
+    # that resolve - torch stays at the version in our list, its newest release may lack a
+    # matching torchvision - so a freeze of the venv can replace the list. FRESH_EXTRA adds what
+    # the application installs from elsewhere (extra requirement files, custom nodes),
+    # FRESH_EXCLUDE (regex of names) drops what cannot be used here, like CUDA-only packages,
+    # FRESH_SOURCE=pyproject takes [project].dependencies when there is no requirements.txt,
+    # any other FRESH_SOURCE is the list of packages itself
+    if [ "${REQUIREMENTS_FRESH:-0}" = 1 ]; then
+        local TORCH_PKGS
+        TORCH_PKGS=$(grep -iE '^(torch|torchvision|torchaudio)==' "$SCRIPT_DIR/requirements/$BASENAME.txt" | tr '\n' ' ')
+        if [ "${FRESH_SOURCE:-}" = pyproject ]; then
+            podman exec rocm python3 -c "import tomllib; print('\n'.join(tomllib.load(open('/AI/$FOLDER/pyproject.toml', 'rb'))['project']['dependencies']))" > "$REQ_TMP"
+        elif [ -n "${FRESH_SOURCE:-}" ]; then
+            printf '%s\n' $FRESH_SOURCE > "$REQ_TMP"
+        elif podman exec rocm test -f "/AI/$FOLDER/requirements.txt"; then
+            podman exec rocm cat "/AI/$FOLDER/requirements.txt" > "$REQ_TMP"
+        else
+            sed -E 's/ @ .*//; s/[=<>~!].*//' "$SCRIPT_DIR/requirements/$BASENAME.txt" > "$REQ_TMP"
+        fi
+        grep -viE '^[[:space:]]*(--(extra-)?index-url|--find-links|-f[[:space:]])|^[[:space:]]*(torch|torchvision|torchaudio|triton)([^a-z0-9_.-]|$)' \
+            "$REQ_TMP" | grep -viE "^[[:space:]]*(${FRESH_EXCLUDE:-^})([^a-z0-9_.-]|$)" > "$REQ_TMP.fresh" || true
+        podman cp "$UV_TOML" "rocm:/AI/$FOLDER/uv.toml"
+        podman cp "$REQ_TMP.fresh" "rocm:/AI/$FOLDER/requirements.fresh.txt"
+        rm -f "$REQ_TMP" "$REQ_TMP.fresh"
+        podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && uv pip install -r requirements.fresh.txt ${FRESH_EXTRA:-} $(rocm_torch_spec $TORCH_PKGS)"
+        return
+    fi
+
     awk 1 "$SCRIPT_DIR/requirements/$BASENAME.txt" > "$REQ_TMP"
     rocm_device_extras "$SCRIPT_DIR/requirements/$BASENAME.txt" >> "$REQ_TMP"
 
@@ -206,7 +240,7 @@ basic_pip(){
 # ----- llama.cpp -----
 
 LLAMA_TQ_REPO="https://github.com/TheTom/llama-cpp-turboquant"
-LLAMA_TQ_COMMIT="f97400563641837efeeb2c6b9b45badfc5d35530"
+LLAMA_TQ_COMMIT="4185b90a0926e77ac72ed6248b0ac3e1812c55b8"
 
 LLAMA_TQ_HF="https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/main"
 LLAMA_TQ_MODEL="gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
@@ -318,18 +352,14 @@ install_koboldcpp() {
     basic_run "$REPO" "$COMMAND"
 }
 
-# ----- vLLM Gemma 4 -----
+# ----- vLLM -----
 
 VLLM_ROCM_BASE="https://rocm.frameworks.amd.com/whl-multi-arch"
-VLLM_ROCM_WHEEL="vllm-0.27.1.dev5%2Brocm10.0.0.gf46a9dfe2.d20260826-cp314-cp314-linux_x86_64.whl"
+VLLM_ROCM_WHEEL="vllm-0.29.1.dev0%2Brocm10.1.0.g98dff2a81.d20261002-cp314-cp314-linux_x86_64.whl"
 VLLM_ROCM_FLASH="flash_attn-2.8.3-cp314-cp314-linux_x86_64.whl"
-VLLM_ROCM_TORCH="2.12.0+rocm10.0.0"
-VLLM_ROCM_TORCHVISION="0.27.0+rocm10.0.0"
-VLLM_ROCM_TORCHAUDIO="2.11.0+rocm10.0.0"
-
-VLLM_G4_TQ_REPO="https://github.com/0xSero/turboquant"
-VLLM_G4_TQ_COMMIT="7ac9b8d165a3f7d5e6df33b0450bc1f88ec0d4d5"
-
+VLLM_ROCM_TORCH="2.13.0+rocm10.1.0"
+VLLM_ROCM_TORCHVISION="0.28.0+rocm10.1.0"
+VLLM_ROCM_TORCHAUDIO="2.11.0.2+rocm10.1.0"
 
 vllm_rocm_install() {
     local FOLDER=$1
@@ -352,112 +382,10 @@ vllm_rocm_install() {
     fi
 }
 
-install_vllm_gemma4() {
-    REPO="$VLLM_G4_TQ_REPO"
-    COMMIT="$VLLM_G4_TQ_COMMIT"
-
-    case "${TARGET_GFX:-gfx1100}" in
-        gfx1100|gfx1101|gfx1150|gfx1151|gfx1200|gfx1201|gfx942|gfx950) ;;
-        *)
-            echo "Error: the prebuilt vLLM ROCm wheel has no kernels for ${TARGET_GFX}."
-            echo "Supported: gfx1100 gfx1101 gfx1150 gfx1151 gfx1200 gfx1201 gfx942 gfx950"
-            echo "Building vLLM from source for this GPU would be needed instead."
-            read -p "Press Enter to continue..."
-            return 1
-            ;;
-    esac
-    FOLDER="vllm-gemma4"
-
-    GPU_APP=1
-
-    local MODEL="/AI/$FOLDER/models/gemma-4-31B-qat-W4A16-sym-g128"
-
-    local SMI="/AI/$FOLDER/.venv/lib/python3.14/site-packages/_rocm_sdk_core/share/amd_smi"
-    local SERVE="PYTHONPATH=$SMI TQ_KV_SHARE=1 TQ_VALUE_BITS=4 TQ_CAPACITY=262144 python tq_serve.py --model $MODEL --served-model-name gemma-4-31b --max-model-len 262144 --max-num-seqs 1 --max-num-batched-tokens 512 --kv-cache-memory-bytes 2200000000 --kv-cache-dtype fp8 --enforce-eager --no-enable-prefix-caching --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 --default-chat-template-kwargs '{\\\"enable_thinking\\\":true}' --allowed-origins '[\\\"*\\\"]' --host 0.0.0.0 --port 8002"
-    COMMAND="$SERVE"
-
-    basic_container
-
-    podman exec -it rocm bash -c "apt-get install -y libopenmpi40"
-    podman exec -t rocm bash -c "
-cat > /tmp/mpi_cxx_stub.cpp << 'EOF'
-extern \"C\" {
-    void ompi_mpi_cxx_op_intercept(void*, void*, int*, void*) {}
-    void ompi_op_set_cxx_callback(void*, void*) {}
-}
-namespace MPI {
-    class Datatype { public: void Free(); };
-    class Win      { public: void Free(); };
-    class Comm     { public: Comm(); };
-    void Datatype::Free() {}
-    void Win::Free()      {}
-    Comm::Comm()          {}
-}
-EOF
-g++ -shared -fPIC -Wl,-soname,libmpi_cxx.so.40 \
-    -o /usr/lib/x86_64-linux-gnu/libmpi_cxx.so.40 \
-    /tmp/mpi_cxx_stub.cpp && ldconfig"
-
-    podman exec -t rocm bash -c "cd /AI && \
-        if [ -d $FOLDER/models ]; then rm -rf .$FOLDER-models && mv $FOLDER/models .$FOLDER-models; fi
-        if [ -d $FOLDER ]; then rm -rf $FOLDER; fi"
-    podman exec -it rocm bash -c "cd /AI && git clone $REPO $FOLDER && cd $FOLDER && git checkout $COMMIT"
-    podman exec -t rocm bash -c "cd /AI && \
-        if [ -d .$FOLDER-models ]; then mv .$FOLDER-models $FOLDER/models; fi"
-
-    basic_venv "$REPO" "3.14" "$FOLDER"
-    vllm_rocm_install "$FOLDER"
-    podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
-        uv pip install 'transformers==5.14.1'"
-
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq-sero-rocm-gemma4.patch" \
-        "rocm:/AI/$FOLDER/tq-sero-rocm-gemma4.patch"
-    podman exec -it rocm bash -c "cd /AI/$FOLDER && git apply tq-sero-rocm-gemma4.patch"
-
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq_fused.py" \
-        "rocm:/AI/$FOLDER/turboquant/fused.py"
-
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq_store.py" \
-        "rocm:/AI/$FOLDER/turboquant/store.py"
-
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq_reqids_patch.py" \
-        "rocm:/AI/$FOLDER/tq_reqids_patch.py"
-    podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
-        python tq_reqids_patch.py"
-
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq_serve.py" \
-        "rocm:/AI/$FOLDER/tq_serve.py"
-    podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/tq_multi.py" \
-        "rocm:/AI/$FOLDER/tq_multi.py"
-
-    if podman exec rocm test -f "$MODEL/config.json"; then
-        echo "Quantized model already present, skipping."
-    else
-        podman exec -it rocm bash -c "cd /AI/$FOLDER && mkdir -p gemma4-quant && cd gemma4-quant && uv venv --clear --python 3.12"
-        podman cp "$SCRIPT_DIR/uv.toml" "rocm:/AI/$FOLDER/gemma4-quant/uv.toml"
-        podman exec -it rocm bash -c "cd /AI/$FOLDER/gemma4-quant && source .venv/bin/activate && \
-            uv pip install $(rocm_torch_spec torch)"
-        podman exec -it rocm bash -c "cd /AI/$FOLDER/gemma4-quant && source .venv/bin/activate && \
-            uv pip install llmcompressor accelerate datasets"
-        podman cp "$SCRIPT_DIR/custom_files/vllm-gemma4/quantize_w4a16_sym.py" \
-            "rocm:/AI/$FOLDER/gemma4-quant/quantize_w4a16_sym.py"
-        podman exec -it rocm bash -c "cd /AI/$FOLDER/gemma4-quant && source .venv/bin/activate && \
-            mkdir -p /AI/$FOLDER/models && CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= \
-            python quantize_w4a16_sym.py --output $MODEL"
-        if ! podman exec rocm test -f "$MODEL/config.json"; then
-            echo "Error: quantization did not produce $MODEL."
-            read -p "Press Enter to continue..."
-            return 1
-        fi
-    fi
-
-    basic_run "$REPO" "$COMMAND" "&& source .venv/bin/activate &&" "$FOLDER"
-}
-
 # SillyTavern
 install_sillytavern(){
     REPO="https://github.com/SillyTavern/SillyTavern"
-    COMMIT="8172dcd0ee672d3cd9a5e5f7af134f91a45cd2b8"
+    COMMIT="82b64a45c34facbc98ff4b9f33c067d3ccab6a17"
     COMMAND="bash start.sh"
     FOLDER=$(basename "$REPO")
 
@@ -608,7 +536,7 @@ comfy_wait() {
 # Strata
 install_strata() {
     REPO="https://github.com/Niko1221/Strata"
-    COMMIT="d9ab8435f654c368c586340d490915f6addf56a3"
+    COMMIT="c1ff07f1a1817594811c960039571c6e268fe89a"
     FOLDER=$(basename "$REPO")
     local GPU_IDX
 
@@ -633,7 +561,7 @@ install_strata() {
 # ComfyUI
 install_comfyui() {
     REPO="https://github.com/Comfy-Org/ComfyUI"
-    COMMIT="d8e7bbc9d586d95f758d6b0ed23d519088be578a"
+    COMMIT="74eb0c4b8a1a894e7210326882a8d9a016e37ccb"
     TUNABLEOP=""
     COMMAND="PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512 TORCH_BLAS_PREFER_HIPBLASLT=1 $TUNABLEOP uv run main.py --listen 0.0.0.0 --disable-dynamic-vram --enable-manager --preview-method auto --dont-upcast-attention --bf16-vae --use-pytorch-cross-attention --reserve-vram 2.0"
     FOLDER=$(basename "$REPO")
@@ -643,7 +571,7 @@ install_comfyui() {
     basic_container
     basic_git "$REPO" "$COMMIT"
     basic_venv "$REPO"
-    basic_requirements "$REPO"
+    FRESH_EXTRA="-r manager_requirements.txt gguf" basic_requirements "$REPO"
 
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && uv pip install comfy-aimdo"
 
@@ -719,7 +647,7 @@ PYEOF"
 # ACE-Step-1.5
 install_ace_step_1_5() {
     REPO="https://github.com/ace-step/ACE-Step-1.5"
-    COMMIT="14c0211d5a0653b0f63e27686f4c3f151b4d8629"
+    COMMIT="ca1e85fe9430179831e6bc6be790c332190a3866"
     COMMAND="ACESTEP_LM_BACKEND=pt MIOPEN_FIND_MODE=FAST python -m acestep.acestep_v15_pipeline --server-name 0.0.0.0 --port 7860 --config_path acestep-v15-turbo --lm_model_path acestep-5Hz-lm-4B --init_service true --backend pt"
     FOLDER=$(basename "$REPO")
 
@@ -727,7 +655,7 @@ install_ace_step_1_5() {
     basic_container
     basic_git "$REPO" "$COMMIT"
     basic_venv "$REPO"
-    basic_requirements "$REPO"
+    FRESH_EXCLUDE="flash-attn" basic_requirements "$REPO"
 
     podman cp "$SCRIPT_DIR/custom_files/ACE-Step-1.5/generation_advanced_output_controls.py" \
         "rocm:/AI/$FOLDER/acestep/ui/gradio/interfaces/generation_advanced_output_controls.py"
@@ -803,7 +731,8 @@ g++ -shared -fPIC -Wl,-soname,libmpi_cxx.so.40 \
 
     vllm_rocm_install "$FOLDER"
 
-    basic_requirements "$REPO"
+    # Fresh mode: the dependencies come from vLLM and Soprano's pyproject alone
+    [ "${REQUIREMENTS_FRESH:-0}" = 1 ] || basic_requirements "$REPO"
 
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && uv pip install -e ."
 
@@ -821,7 +750,7 @@ install_omnivoice(){
     basic_container
     basic_git "$REPO" "$COMMIT"
     basic_venv "$REPO"
-    basic_requirements "$REPO"
+    FRESH_SOURCE=pyproject basic_requirements "$REPO"
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && uv pip install --no-deps  -e ."
 
     podman exec -t rocm bash -c "python3 - << 'PYEOF'
@@ -875,7 +804,7 @@ install_parakeet(){
     podman cp "$SCRIPT_DIR/custom_files/parakeet/app.py" "rocm:/AI/$FOLDER/app.py"
 
     basic_venv "$FOLDER" "3.13"
-    basic_requirements "$FOLDER"
+    FRESH_SOURCE="gradio librosa transformers" basic_requirements "$FOLDER"
 
     basic_run "$FOLDER" "$COMMAND"
 }
@@ -897,7 +826,8 @@ install_partcrafter(){
     podman cp "$SCRIPT_DIR/custom_files/partcrafter/partcrafter_webui.py" "rocm:/AI/$FOLDER/partcrafter_webui.py"
     podman cp "$SCRIPT_DIR/custom_files/partcrafter/autoencoder_kl_triposg.py" "rocm:/AI/$FOLDER/src/models/autoencoders/autoencoder_kl_triposg.py"
 
-    basic_requirements "$REPO" 
+    FRESH_SOURCE="accelerate diffusers einops gradio huggingface_hub imageio numpy omegaconf opencv-python pyrender scikit-image scikit-learn transformers trimesh" \
+        basic_requirements "$REPO"
 
     podman exec -it rocm bash -c "cd /AI/$FOLDER && git clone https://github.com/Mateusz-Dera/pytorch_cluster_rocm && cd pytorch_cluster_rocm && git checkout 6be490d08df52755684b7ccfe10d55463070f13d"
     podman exec -it rocm bash -c "cd /AI/$FOLDER/pytorch_cluster_rocm && rm -rf requirements.txt && touch requirements.txt && source ../.venv/bin/activate && uv pip install ."
@@ -908,7 +838,7 @@ install_partcrafter(){
 # ----- trellis.cpp -----
 
 TRELLIS_CPP_REPO="https://github.com/pwilkin/trellis.cpp"
-TRELLIS_CPP_COMMIT="16f3109e82f3922033bfa62b83c42899678b7b6f"
+TRELLIS_CPP_COMMIT="6851891d706e2e26a8bb9dd99f28de851d68b64d"
 TRELLIS_CPP_HF="ilintar/trellis2-gguf"
 TRELLIS_CPP_PORT="8081"
 TRELLIS_CPP_UI_PORT="7860"
@@ -977,7 +907,7 @@ trellis_cpp_install() {
     podman cp "$SCRIPT_DIR/custom_files/trellis.cpp/app.py" "rocm:$APP_DIR/app.py"
 
     podman exec -it rocm bash -c "cd $APP_DIR && uv venv --clear --python 3.13"
-    basic_requirements "$TRELLIS_CPP_REPO" "$FOLDER"
+    FRESH_SOURCE="gradio requests" basic_requirements "$TRELLIS_CPP_REPO" "$FOLDER"
 
     trellis_cpp_weights "$FOLDER" || return 1
 
@@ -1018,7 +948,7 @@ install_trellis_cpp_vulkan() {
 # ARDY
 install_ardy() {
     REPO="https://github.com/nv-tlabs/ardy"
-    COMMIT="693f74d13b3d04a0a22ce127ee79c929dd89756b"
+    COMMIT="e706e27acc88070918308a10922b8f7174d0825e"
     FOLDER=$(basename "$REPO")
 
     GPU_APP=1
@@ -1032,7 +962,7 @@ install_ardy() {
         uv pip install -e '.[demo]'"
 
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
-        uv pip install --reinstall $(rocm_torch_spec torch torchvision) && uv pip install 'numpy<2'"
+        uv pip install --reinstall $(rocm_torch_spec "torch==$ROCM_TORCH" "torchvision==$ROCM_TORCHVISION") && uv pip install 'numpy<2'"
 
     podman exec -t rocm bash -c "chown -R root:root /AI/$FOLDER/ 2>/dev/null || true"
 
@@ -1067,7 +997,36 @@ install_triposplat(){
     basic_container
     basic_git "$REPO" "$COMMIT"
     basic_venv "$REPO"
-    basic_requirements "$REPO"
+    FRESH_SOURCE="gradio huggingface_hub numpy pillow safetensors tqdm" basic_requirements "$REPO"
+
+    # torch 2.13+rocm10.1: the fused attention kernels fail on head sizes above 256 instead of
+    # falling back, and the VAE attends with a single 512-wide head - route those to the math kernel
+    podman exec -t rocm bash -c "python3 - << 'PYEOF'
+import pathlib
+path = pathlib.Path('/AI/$FOLDER/model.py')
+src = path.read_text()
+OLD = 'from torchvision.ops import deform_conv2d\n'
+NEW = OLD + '''import torch.nn.attention
+
+_sdpa = F.scaled_dot_product_attention
+
+
+def _sdpa_rocm(*args, **kwargs):
+    if (args[0] if args else kwargs['query']).shape[-1] > 256:
+        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+            return _sdpa(*args, **kwargs)
+    return _sdpa(*args, **kwargs)
+
+
+F.scaled_dot_product_attention = _sdpa_rocm
+'''
+if OLD in src and '_sdpa_rocm' not in src:
+    path.write_text(src.replace(OLD, NEW, 1))
+    print('attention head-size patch applied')
+else:
+    print('WARNING: attention patch target not found')
+PYEOF"
+
     basic_run "$REPO" "$COMMAND"
 
     podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && HF_HUB_DISABLE_UPDATE_CHECK=1 hf download VAST-AI/TripoSplat --local-dir ckpts/ --exclude 'vae/triposplat_vae_encoder_fp16.safetensors'"
@@ -1095,10 +1054,286 @@ triposplat_vendor_viewer() {
     fi
 }
 
+# Idol
+install_idol(){
+    REPO="https://github.com/speridlabs/idol-sdk"
+    COMMIT="8db700349a5570aac390e4780fa32e3eed6b587a"
+    COMMAND="cd demo && GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=7860 python app.py"
+    FOLDER=$(basename "$REPO")
+
+    GPU_APP=1
+    basic_container
+    basic_git "$REPO" "$COMMIT"
+    # gradio 5 pins a pydantic without Python 3.14 wheels
+    basic_venv "$REPO" "3.13"
+    FRESH_SOURCE=pyproject FRESH_EXTRA="gradio==5.49.1" basic_requirements "$REPO"
+    basic_pip "$REPO" "--no-deps -e ."
+
+    # The fast sampling path restricts attention to the cuDNN kernel, which ROCm does not have.
+    # torch 2.13+rocm10.1: the fused attention kernels fail on head sizes above 256 instead of
+    # falling back, and the FLUX.2 VAE attends with a single 512-wide head - route those to the math kernel
+    podman exec -t rocm bash -c "python3 - << 'PYEOF'
+import pathlib
+root = pathlib.Path('/AI/$FOLDER/idol')
+
+path = root / 'pipeline.py'
+src = path.read_text()
+OLD = 'self.cudnn_attention = self.optimize and '
+NEW = 'self.cudnn_attention = self.optimize and torch.version.hip is None and '
+if OLD in src and NEW not in src:
+    path.write_text(src.replace(OLD, NEW, 1))
+    print('cuDNN attention patch applied')
+else:
+    print('WARNING: cuDNN attention patch target not found')
+
+path = root / '__init__.py'
+src = path.read_text()
+PATCH = '''import torch
+import torch.nn.attention
+
+_sdpa = torch.nn.functional.scaled_dot_product_attention
+
+
+def _sdpa_rocm(*args, **kwargs):
+    if (args[0] if args else kwargs['query']).shape[-1] > 256:
+        with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
+            return _sdpa(*args, **kwargs)
+    return _sdpa(*args, **kwargs)
+
+
+torch.nn.functional.scaled_dot_product_attention = _sdpa_rocm
+
+'''
+if '_sdpa_rocm' not in src:
+    path.write_text(PATCH + src)
+    print('attention head-size patch applied')
+
+# FLUX.2-klein-4B ships the same VAE as FLUX.2-dev without the gated licence
+path = pathlib.Path('/AI/$FOLDER/demo/model.py')
+src = path.read_text()
+OLD = \"device='cuda' if zero_gpu else None, optimize=not zero_gpu)\"
+NEW = \"device='cuda' if zero_gpu else None, optimize=not zero_gpu,\\n                                        image_encoders={'flux2_vae': 'black-forest-labs/FLUX.2-klein-4B'})\"
+if OLD in src and 'FLUX.2-klein' not in src:
+    path.write_text(src.replace(OLD, NEW, 1))
+    print('FLUX.2 VAE source patch applied')
+else:
+    print('WARNING: FLUX.2 VAE source patch target not found')
+PYEOF"
+
+    basic_run "$REPO" "$COMMAND"
+}
+
+# JoVox
+JOVOX_TRELLIS2_COMMIT="5565d24"
+
+install_jovox(){
+    REPO="https://github.com/yuyujunjun/JoVox"
+    COMMIT="7ea5a4c5a84ae573f775d723f4438d707c2a732c"
+    FOLDER=$(basename "$REPO")
+
+    GPU_APP=1
+    basic_container
+    basic_git "$REPO" "$COMMIT"
+    podman exec -it rocm bash -c "cd /AI/$FOLDER && \
+        git clone https://github.com/microsoft/TRELLIS.2.git third_party/TRELLIS.2 && \
+        git -C third_party/TRELLIS.2 checkout $JOVOX_TRELLIS2_COMMIT"
+    basic_venv "$REPO"
+    # Inference only: the training and evaluation packages (accelerate, lpips, tensorboard, utils3d) are left out.
+    # flash-attn is AMD's ROCm build, the sparse attention of TRELLIS.2 needs its varlen kernels
+    FRESH_SOURCE="easydict flow-matching gradio huggingface_hub imageio kornia numpy omegaconf opencv-python-headless pandas pillow plyfile safetensors timm tqdm transformers trimesh zstandard" \
+        FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+
+    # The model opens an nvdiffrast context it only uses for training renders
+    podman exec -t rocm bash -c "python3 - << 'PYEOF'
+import pathlib
+path = pathlib.Path('/AI/$FOLDER/voxelgen/network/model.py')
+src = path.read_text()
+OLD = \"        import nvdiffrast.torch as dr\\n        self.glctx = dr.RasterizeCudaContext()\\n\"
+NEW = \"        self.glctx = None\\n\"
+if OLD in src:
+    path.write_text(src.replace(OLD, NEW, 1))
+    print('nvdiffrast patch applied')
+else:
+    print('WARNING: nvdiffrast patch target not found')
+
+# transformers 5 keeps the DINOv3 layers in an inner encoder module
+path = pathlib.Path('/AI/$FOLDER/third_party/TRELLIS.2/trellis2/modules/image_feature_extractor.py')
+src = path.read_text()
+OLD = 'enumerate(self.model.layer)'
+NEW = \"enumerate(self.model.layer if hasattr(self.model, 'layer') else self.model.model.layer)\"
+if OLD in src:
+    path.write_text(src.replace(OLD, NEW, 1))
+    print('DINOv3 layers patch applied')
+else:
+    print('WARNING: DINOv3 layers patch target not found')
+PYEOF"
+
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && HF_HUB_DISABLE_UPDATE_CHECK=1 \
+        hf download xiangjuntang/JoVox-64 model.safetensors --local-dir checkpoints/voxelgen64"
+
+    # The mesh stage of JoVox is the second stage of TRELLIS.2, whose CUDA extensions (CuMesh, FlexGEMM,
+    # o-voxel, nvdiffrast) have no ROCm port - trellis.cpp runs that stage instead, patched to take
+    # the JoVox structure (--coords) in place of its own sparse-structure flow
+    podman cp "$SCRIPT_DIR/custom_files/JoVox/trellis_coords_patch.py" "rocm:/tmp/trellis_coords_patch.py"
+    podman exec -it rocm bash -c "cd /AI/$FOLDER && \
+        git clone $TRELLIS_CPP_REPO trellis.cpp && cd trellis.cpp && \
+        git checkout $TRELLIS_CPP_COMMIT && git submodule update --init --recursive && \
+        python3 /tmp/trellis_coords_patch.py . && rm -f /tmp/trellis_coords_patch.py && \
+        export ROCM_PATH=/opt/rocm PATH=/opt/rocm/bin:\$PATH && \
+        cmake -B build -DCMAKE_BUILD_TYPE=Release -DGGML_HIP=ON \
+            -DAMDGPU_TARGETS=\"${TARGET_GFX_ALL:-${TARGET_GFX:-}}\" && \
+        cmake --build build -j\$(nproc) --target trellis-cli"
+    if ! podman exec rocm test -x "/AI/$FOLDER/trellis.cpp/build/trellis-cli"; then
+        echo "Error: trellis-cli was not built for JoVox."
+        return 1
+    fi
+
+    # q8 weights without the sparse-structure stage; hard links when trellis.cpp already has them
+    podman exec -t rocm bash -c "MODELS=/AI/$FOLDER/trellis.cpp/models/q8 && mkdir -p \$MODELS && \
+        if [ -f /AI/trellis.cpp/models/q8/shape_flow_1024.gguf ]; then \
+            for f in /AI/trellis.cpp/models/q8/*.gguf; do \
+                case \$(basename \$f) in ss_*) ;; *) ln -f \$f \$MODELS/ || cp \$f \$MODELS/ ;; esac; \
+            done; \
+        else \
+            HF_HUB_DISABLE_UPDATE_CHECK=1 /AI/$FOLDER/.venv/bin/hf download $TRELLIS_CPP_HF --local-dir \$MODELS \
+                --include 'q8/*' --exclude 'q8/ss_*' && mv \$MODELS/q8/*.gguf \$MODELS/ && rmdir \$MODELS/q8; \
+        fi"
+    if ! podman exec rocm test -f "/AI/$FOLDER/trellis.cpp/models/q8/shape_flow_1024.gguf"; then
+        echo "Error: the trellis.cpp q8 weights were not downloaded for JoVox."
+        return 1
+    fi
+
+    podman cp "$SCRIPT_DIR/custom_files/JoVox/jovox_webui.py" "rocm:/AI/$FOLDER/jovox_webui.py"
+    basic_run "$REPO" "export ROCM_PATH=/opt/rocm GGML_CUDA_DISABLE_GRAPHS=1 && python jovox_webui.py --ip 0.0.0.0 --port 7860"
+}
+
+# Direct3D-S2
+install_direct3d_s2(){
+    REPO="https://github.com/DreamTechAI/Direct3D-S2"
+    COMMIT="a1cf235b2881cff04a91900060a9546b40e7ee5d"
+    FOLDER=$(basename "$REPO")
+
+    GPU_APP=1
+    basic_container
+    basic_git "$REPO" "$COMMIT"
+    basic_venv "$REPO"
+    # torchsparse and udf_ext come from below; flash-attn is AMD's ROCm build (the sparse attention needs its
+    # varlen kernels); setuptools and ninja build udf_ext; utils3d at the commit TRELLIS uses
+    FRESH_SOURCE="diffusers einops gradio huggingface_hub igraph kornia ninja numpy omegaconf pillow pymeshfix pyvista scikit-image setuptools timm tqdm transformers>=4.57,<5 trimesh utils3d@git+https://github.com/EasternJournalist/utils3d.git@9a4eb15e4021b67b12c460c7057d642626897ec8" \
+        FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+
+    # torchsparse is CUDA with inline PTX - a pure-PyTorch stand-in with the same layout takes its place
+    podman cp "$SCRIPT_DIR/custom_files/Direct3D-S2/torchsparse_shim" "rocm:/tmp/torchsparse_shim"
+    podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
+        uv pip install --reinstall /tmp/torchsparse_shim && rm -rf /tmp/torchsparse_shim"
+
+    # udf_ext (the 1024 stage's voxeliser) is hipified by torch's extension builder; clang refuses the
+    # implicit double-to-float narrowing nvcc accepts, so the cast is written out (same value)
+    podman exec -t rocm bash -c "sed -i 's|Point3D queryPoint = {(float)i/(DIM-1) - 0.5, (float)j/(DIM-1) - 0.5, (float)k/(DIM-1) -0.5};|Point3D queryPoint = {(float)((float)i/(DIM-1) - 0.5), (float)((float)j/(DIM-1) - 0.5), (float)((float)k/(DIM-1) - 0.5)};|' \
+        /AI/$FOLDER/third_party/voxelize/src/udf_kernel.cu"
+    podman exec -it rocm bash -c "cd /AI/$FOLDER/third_party/voxelize && source ../../.venv/bin/activate && \
+        export ROCM_PATH=/opt/rocm PYTORCH_ROCM_ARCH=\"${TARGET_GFX_ALL:-${TARGET_GFX:-}}\" MAX_JOBS=\$(nproc) && \
+        uv pip install --no-build-isolation ."
+    if ! podman exec rocm bash -c "cd /AI/$FOLDER && .venv/bin/python -c 'import torch, udf_ext'" > /dev/null 2>&1; then
+        echo "Error: udf_ext was not built for Direct3D-S2."
+        return 1
+    fi
+    basic_pip "$REPO" "--no-deps -e ."
+
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && HF_HUB_DISABLE_UPDATE_CHECK=1 \
+        hf download wushuang98/Direct3D-S2 --include 'direct3d-s2-v-1-1/*'"
+
+    podman cp "$SCRIPT_DIR/custom_files/Direct3D-S2/direct3d_s2_webui.py" "rocm:/AI/$FOLDER/direct3d_s2_webui.py"
+    basic_run "$REPO" "python direct3d_s2_webui.py --ip 0.0.0.0 --port 7860"
+}
+
+# SkinTokens
+install_skintokens(){
+    REPO="https://github.com/VAST-AI-Research/SkinTokens"
+    COMMIT="273b691d35989d71cd17ff2895fdc735097b92d1"
+    FOLDER=$(basename "$REPO")
+
+    GPU_APP=1
+    basic_container
+    basic_git "$REPO" "$COMMIT"
+    # bpy (Blender as a module) is only built for Python 3.13
+    basic_venv "$REPO" "3.13"
+    # scipy and requests are imported but missing from the upstream list
+    FRESH_EXTRA="scipy requests" basic_requirements "$REPO"
+
+    # flash-attn has no ROCm wheel for Python 3.13: attention goes through SDPA; diffusers no longer has its
+    # LayerNorm alias (torch's own is used); the Blender export server unpickles what it receives, so it
+    # listens on localhost only
+    podman cp "$SCRIPT_DIR/custom_files/SkinTokens/rocm.patch" "rocm:/tmp/skintokens_rocm.patch"
+    if ! podman exec rocm bash -c "cd /AI/$FOLDER && git apply /tmp/skintokens_rocm.patch"; then
+        podman exec rocm rm -f /tmp/skintokens_rocm.patch
+        echo "Error: the ROCm patch did not apply to SkinTokens."
+        return 1
+    fi
+    podman exec rocm rm -f /tmp/skintokens_rocm.patch
+
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && export HF_HUB_DISABLE_UPDATE_CHECK=1 && \
+        hf download VAST-AI/SkinTokens experiments/skin_vae_2_10_32768/last.ckpt \
+            experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt --local-dir . && \
+        hf download Qwen/Qwen3-0.6B --exclude '*.bin' --exclude '*.safetensors' --local-dir models/Qwen3-0.6B"
+
+    podman cp "$SCRIPT_DIR/custom_files/SkinTokens/skintokens_webui.py" "rocm:/AI/$FOLDER/skintokens_webui.py"
+    basic_run "$REPO" "python skintokens_webui.py --ip 0.0.0.0 --port 7860"
+}
+
+# LATO.2
+install_lato2(){
+    REPO="https://github.com/LoHhhha/LATO.2"
+    COMMIT="650b48fb1257c83ec1358f0c9f1d95d5cb9c7468"
+    FOLDER=$(basename "$REPO")
+    # o_voxel's voxeliser (mesh input) is built from this TRELLIS.2 checkout
+    local TRELLIS2_REPO="https://github.com/microsoft/TRELLIS.2"
+    local TRELLIS2_COMMIT="5565d240c4a494caaf9ece7a554542b76ffa36d3"
+
+    GPU_APP=1
+    basic_container
+    basic_git "$REPO" "$COMMIT"
+    basic_venv "$REPO"
+    # spconv, torch-scatter and o_voxel's CUDA parts come from below; flash-attn is AMD's ROCm build
+    FRESH_SOURCE="easydict einops gradio huggingface_hub kornia ninja numpy open3d opencv-python-headless pillow plyfile psutil safetensors setuptools timm tqdm transformers>=4.57,<5 trimesh zstandard" \
+        FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+
+    # spconv and torch_scatter are CUDA-only: pure-PyTorch stand-ins with the same API (the sparse convolutions
+    # run through the torchsparse one, selected with SPARSE_BACKEND=torchsparse in the UI; it reads the
+    # checkpoints' spconv kernels)
+    podman cp "$SCRIPT_DIR/custom_files/Direct3D-S2/torchsparse_shim" "rocm:/tmp/torchsparse_shim"
+    podman cp "$SCRIPT_DIR/custom_files/LATO.2/torch_scatter_shim" "rocm:/tmp/torch_scatter_shim"
+    podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
+        uv pip install --reinstall /tmp/torchsparse_shim /tmp/torch_scatter_shim && \
+        rm -rf /tmp/torchsparse_shim /tmp/torch_scatter_shim"
+
+    # o_voxel: only its CPU voxeliser, the rest needs CuMesh, FlexGEMM and nvdiffrast
+    podman cp "$SCRIPT_DIR/custom_files/LATO.2/o_voxel_convert" "rocm:/tmp/o_voxel_convert"
+    podman exec -it rocm bash -c "rm -rf /tmp/trellis2_src && git clone --filter=blob:none --no-checkout $TRELLIS2_REPO /tmp/trellis2_src && \
+        cd /tmp/trellis2_src && git checkout $TRELLIS2_COMMIT -- o-voxel .gitmodules && \
+        git submodule update --init --depth 1 o-voxel/third_party/eigen && \
+        cd /AI/$FOLDER && source .venv/bin/activate && \
+        O_VOXEL_SRC=/tmp/trellis2_src/o-voxel MAX_JOBS=\$(nproc) uv pip install --no-build-isolation /tmp/o_voxel_convert; \
+        rm -rf /tmp/trellis2_src /tmp/o_voxel_convert"
+    if ! podman exec rocm bash -c "cd /AI/$FOLDER && .venv/bin/python -c 'from o_voxel.convert import mesh_to_flexible_dual_grid'" > /dev/null 2>&1; then
+        echo "Error: o_voxel was not built for LATO.2."
+        return 1
+    fi
+
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && export HF_HUB_DISABLE_UPDATE_CHECK=1 && \
+        hf download 0x4c48/LATO.2 --include '*.pt' --local-dir ckpt && \
+        hf download microsoft/TRELLIS-image-large ckpts/ss_flow_img_dit_L_16l8_fp16.json ckpts/ss_flow_img_dit_L_16l8_fp16.safetensors \
+            ckpts/ss_dec_conv3d_16l8_fp16.json ckpts/ss_dec_conv3d_16l8_fp16.safetensors --local-dir ckpt/trellis && \
+        hf download ZhengPeng7/BiRefNet --include '*.json' --include '*.py' --include '*.safetensors' --local-dir ckpt/rembg/BiRefNet"
+
+    podman cp "$SCRIPT_DIR/custom_files/LATO.2/lato2_webui.py" "rocm:/AI/$FOLDER/lato2_webui.py"
+    basic_run "$REPO" "python lato2_webui.py --ip 0.0.0.0 --port 7860"
+}
+
 # AutoRemesher
 install_autoremesher() {
     REPO="https://github.com/huxingyi/autoremesher"
-    COMMIT="d9ef96bd72f0b134dd7e51acf5904f32a5679704"
+    COMMIT="4a49f82f720f647691c09a7d8a16fa63be208aad"
     FOLDER=$(basename "$REPO")
 
     basic_container
@@ -1144,7 +1379,7 @@ install_krea2() {
 
     podman cp "$SCRIPT_DIR/uv.toml" "rocm:/AI/$FOLDER/uv.toml"
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
-        uv pip install $(rocm_torch_spec torch torchvision)"
+        uv pip install $(rocm_torch_spec "torch==$ROCM_TORCH" "torchvision==$ROCM_TORCHVISION")"
 
     podman exec -it rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && \
         uv pip install 'git+https://github.com/huggingface/diffusers' \

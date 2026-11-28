@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "torchsparse"
+version = "2.1.0+rocm.shim"
+description = "Pure-PyTorch stand-in for the torchsparse API used by Direct3D-S2 (ROCm)"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+include = ["torchsparse*"]

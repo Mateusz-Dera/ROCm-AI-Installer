@@ -24,7 +24,7 @@
 set -e
 
 # Version
-VERSION="17.1"
+VERSION="18"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="${SCRIPT_DIR}/.env"
@@ -510,66 +510,13 @@ sillytavern() {
 }
 
 sillytavern_backup() {
-    CHOICES=$(whiptail --separate-output --cancel-button "Back" --checklist "Backup:" 21 50 14 \
-        1 "Backup config.yaml" ON \
-        2 "Backup settings.json" ON \
-        3 "Backup characters" ON \
-        4 "Backup groups" ON \
-        5 "Backup worlds" ON \
-        6 "Backup chats" ON \
-        7 "Backup group chats" ON \
-        8 "Backup user avatars images" ON \
-        9 "Backup backgrounds images" ON \
-        10 "Backup themes" ON \
-        11 "Backup presets" ON \
-        12 "Backup context" ON \
-        13 "Backup instruct" ON \
-        14 "Backup sysprompt" ON 3>&1 1>&2 2>&3)
-
-    status=$?
-    
-    if [ $status -ne 0 ]; then
-        return 0
-    fi
-
-    perform_sillytavern_backup "$CHOICES"
+    perform_sillytavern_backup
 }
 
 sillytavern_restore() {
     basic_container || return 0
     snapshot_select "SillyTavern" || return 0
-
-    local D="data/default-user"
-    local entries
-    snapshot_entries entries \
-        1  "Restore config.yaml"          "config.yaml" \
-        2  "Restore settings.json"        "$D/settings.json" \
-        3  "Restore characters"           "$D/characters" \
-        4  "Restore groups"               "$D/groups" \
-        5  "Restore worlds"               "$D/worlds" \
-        6  "Restore chats"                "$D/chats" \
-        7  "Restore group chats"          "$D/group chats" \
-        8  "Restore user avatars images"  "$D/User Avatars" \
-        9  "Restore backgrounds images"   "$D/backgrounds" \
-        10 "Restore themes"               "$D/themes" \
-        11 "Restore presets"              "$D/TextGen Settings" \
-        12 "Restore context"              "$D/context" \
-        13 "Restore instruct"             "$D/instruct" \
-        14 "Restore sysprompt"            "$D/sysprompt"
-
-    if [ ${#entries[@]} -eq 0 ]; then
-        whiptail --title "Restore" --msgbox "Backup ${SNAPSHOT_NAME} holds nothing that can be restored." 10 60
-        return 0
-    fi
-
-    CHOICES=$(whiptail --separate-output --cancel-button "Back" \
-        --checklist "Restore from ${SNAPSHOT_NAME}:" 21 50 14 "${entries[@]}" 3>&1 1>&2 2>&3)
-
-    if [ $? -ne 0 ] || [ -z "$CHOICES" ]; then
-        return 0
-    fi
-
-    perform_sillytavern_restore "$CHOICES"
+    perform_sillytavern_restore
 }
 
 # Text generation
@@ -577,12 +524,11 @@ text_generation() {
     second=true
     while $second; do
         
-        choice=$(whiptail --title "Text generation" --cancel-button "Back" --menu "Choose an option:" 16 100 5 \
+        choice=$(whiptail --title "Text generation" --cancel-button "Back" --menu "Choose an option:" 15 100 4 \
             1 "llama.cpp TurboQuant" \
             2 "SillyTavern" \
-            3 "Install vLLM Gemma 4 (31B w4a16, compressed KV)" \
-            4 "Install KoboldCPP" \
-            5 "Install Strata" \
+            3 "Install KoboldCPP" \
+            4 "Install Strata" \
             2>&1 > /dev/tty)
         status=$?
 
@@ -598,12 +544,9 @@ text_generation() {
                 sillytavern
                 ;;
             "3")
-                install_vllm_gemma4
-                ;;
-            "4")
                 install_koboldcpp
                 ;;
-            "5")
+            "4")
                 install_strata
                 ;;
             "")
@@ -778,12 +721,17 @@ d3_generation() {
     second=true
     while $second; do
 
-        choice=$(whiptail --title "3D generation" --cancel-button "Back" --menu "Choose an option:" 17 100 5 \
+        choice=$(whiptail --title "3D generation" --cancel-button "Back" --menu "Choose an option:" 22 100 10 \
             1 "Install PartCrafter" \
             2 "Install trellis.cpp" \
             3 "Install ARDY" \
             4 "Install TripoSplat" \
-            5 "Install AutoRemesher (retopology helper, non-AI)" \
+            5 "Install Idol" \
+            6 "Install JoVox" \
+            7 "Install Direct3D-S2" \
+            8 "Install SkinTokens (auto-rigging)" \
+            9 "Install LATO.2" \
+            10 "Install AutoRemesher (retopology helper, non-AI)" \
             2>&1 > /dev/tty)
 
         case "$choice" in
@@ -800,6 +748,21 @@ d3_generation() {
                 install_triposplat
                 ;;
             "5")
+                install_idol
+                ;;
+            "6")
+                install_jovox
+                ;;
+            "7")
+                install_direct3d_s2
+                ;;
+            "8")
+                install_skintokens
+                ;;
+            "9")
+                install_lato2
+                ;;
+            "10")
                 install_autoremesher
                 ;;
             "")

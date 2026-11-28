@@ -19,6 +19,10 @@ from src.utils.render_utils import render_views_around_mesh, render_normal_views
 from src.pipelines.pipeline_partcrafter import PartCrafterPipeline
 from src.utils.image_utils import prepare_image
 from src.models.briarmbg import BriaRMBG
+# diffusers >= 0.42 only loads model_index.json components from modules already imported
+import src.schedulers.scheduling_rectified_flow  # noqa: F401
+import src.models.transformers.partcrafter_transformer  # noqa: F401
+import src.models.autoencoders.autoencoder_kl_triposg  # noqa: F401
 
 @torch.no_grad()
 def run_triposg(

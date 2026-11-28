@@ -2,8 +2,8 @@
 Installation scripts for an AI applications using ROCm on Linux.
 
 ## Info:
-[![Version](https://img.shields.io/badge/Version-17.1-grey.svg?labelColor=white)](https://github.com/Mateusz-Dera/ROCm-AI-Installer/blob/main/README.md)
-![ROCm](https://img.shields.io/badge/ROCm-10.0-grey.svg?labelColor=white)
+[![Version](https://img.shields.io/badge/Version-18-grey.svg?labelColor=white)](https://github.com/Mateusz-Dera/ROCm-AI-Installer/blob/main/README.md)
+![ROCm](https://img.shields.io/badge/ROCm-10.1-grey.svg?labelColor=white)
 
 [![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](#)
 [![Podman](https://img.shields.io/badge/Podman-892CA0?logo=podman&logoColor=fff)](#)
@@ -33,7 +33,6 @@ Installation scripts for an AI applications using ROCm on Linux.
 |SillyTavern|[SillyTavern/SillyTavern](https://github.com/SillyTavern/SillyTavern)|-|8000|1. Basic auth enabled, defaults: <b>user</b> / <b>password</b>.<br> 2. Change in <b>config.yaml</b>.|
 |llama.cpp TurboQuant|[TheTom/llama-cpp-turboquant](https://github.com/TheTom/llama-cpp-turboquant)<br> [unsloth/gemma-4-26B-A4B-it-qat-GGUF](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF)|8080|8080|1. Available as <b>ROCm</b> or <b>Vulkan</b> build.<br> 2. <b>TurboQuant 3-bit KV cache</b>.<br> 3. Model: <b>gemma-4-26B-A4B-it-qat Q4_K_XL</b> with its <b>MTP</b> <br> 4. GGUF: <b>user-models/</b><br> 5. MTP: <b>drafts/</b>.<br> 6. Models: <b>models.ini</b>|
 |KoboldCPP|[YellowRoseCx/koboldcpp-rocm](https://github.com/YellowRoseCx/koboldcpp-rocm)|5001|5001||
-|vLLM Gemma 4|[vllm-project/vllm](https://github.com/vllm-project/vllm)<br> [0xSero/turboquant](https://github.com/0xSero/turboquant)<br> [google/gemma-4-31B-it-qat](https://huggingface.co/google/gemma-4-31B-it-qat-q4_0-unquantized)|8002|-|1. <b>TurboQuant 4-bit KV cache</b>.<br> 2. Model: <b>gemma-4-31B-it-qat</b>, quantized to W4A16 during install.<br> 3. <b>~59GB</b> download, <b>~50GB</b> RAM for the conversion.|
 |Strata|[Niko1221/Strata](https://github.com/Niko1221/Strata)|8003|8003|1. Default quantization: <b>IQ2_XS</b>.|
 
 ###  Image & video generation:
@@ -68,6 +67,11 @@ Installation scripts for an AI applications using ROCm on Linux.
 |trellis.cpp|[pwilkin/trellis.cpp](https://github.com/pwilkin/trellis.cpp)<br> [ilintar/trellis2-gguf](https://huggingface.co/ilintar/trellis2-gguf)|8081|7860|1. Added custom simple UI.<br> 2. Available as <b>ROCm</b> or <b>Vulkan</b> build.|
 |ARDY|[nv-tlabs/ardy](https://github.com/nv-tlabs/ardy)<br> [meta-llama/Meta-Llama-3-8B-Instruct](https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct)|-|2333||
 |TripoSplat|[VAST-AI-Research/TripoSplat](https://github.com/VAST-AI-Research/TripoSplat)|-|7860||
+|Idol|[speridlabs/idol-sdk](https://github.com/speridlabs/idol-sdk)<br> [speridlabs/idol](https://huggingface.co/speridlabs/idol)|-|7860|1. Needs a Hugging Face token with access to [DINOv3 ViT-H+](https://huggingface.co/facebook/dinov3-vith16plus-pretrain-lvd1689m).<br> 2. Takes the FLUX.2 VAE from [FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) instead of the gated FLUX.2-dev.|
+|JoVox|[yuyujunjun/JoVox](https://github.com/yuyujunjun/JoVox)<br> [xiangjuntang/JoVox-64](https://huggingface.co/xiangjuntang/JoVox-64)<br> [pwilkin/trellis.cpp](https://github.com/pwilkin/trellis.cpp)|-|7860|1. Added custom simple UI.<br> 2. Needs a Hugging Face token with access to [DINOv3 ViT-L](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m).<br> 3. The mesh stage (second stage of TRELLIS.2) runs in trellis.cpp, patched to take the JoVox voxel structure.<br> 4. The voxels are coloured from the textured mesh.|
+|Direct3D-S2|[DreamTechAI/Direct3D-S2](https://github.com/DreamTechAI/Direct3D-S2)<br> [wushuang98/Direct3D-S2](https://huggingface.co/wushuang98/Direct3D-S2)|-|7860|1. Added custom simple UI.<br> 2. torchsparse is replaced by a pure-PyTorch stand-in (only the submanifold convolutions the model uses).<br> 3. Models are kept in RAM and moved to the GPU only for their stage.|
+|SkinTokens|[VAST-AI-Research/SkinTokens](https://github.com/VAST-AI-Research/SkinTokens)<br> [VAST-AI/SkinTokens](https://huggingface.co/VAST-AI/SkinTokens)|-|7860|1. Added custom simple UI.<br> 2. Rigs a mesh (.glb, .fbx, .obj): skeleton and skinning weights, exported as a rigged GLB.<br> 3. Attention runs through PyTorch SDPA instead of flash-attn.|
+|LATO.2|[LoHhhha/LATO.2](https://github.com/LoHhhha/LATO.2)<br> [0x4c48/LATO.2](https://huggingface.co/0x4c48/LATO.2)<br> [microsoft/TRELLIS-image-large](https://huggingface.co/microsoft/TRELLIS-image-large)|-|7860|1. Added custom simple UI.<br> 2. Image to mesh and mesh to mesh (remeshing) with a chosen vertex count.<br> 3. spconv and torch_scatter are replaced by pure-PyTorch stand-ins (1x1x1 kernels keep spconv's untransposed weight layout the checkpoints were trained with); only the CPU voxeliser of o_voxel is built.<br> 4. The triangles are wound consistently and face outwards (upstream leaves their order random, so viewers hide half of them).
 |AutoRemesher|[huxingyi/autoremesher](https://github.com/huxingyi/autoremesher)|-|-|1. Automatic quad-remeshing tool.|
 
 ## Instalation:

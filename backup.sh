@@ -464,126 +464,196 @@ perform_llamacpp_restore() {
     generate_backup_summary "Restore"
 }
 
-perform_sillytavern_backup() {
-    local choices="$1"
+# SillyTavern: object-level backup and restore (custom_files/SillyTavern/st_backup.py does the work
+# inside the container; these functions are the menus around it)
+ST_ROOT="/AI/SillyTavern"
+ST_TOOL="/tmp/st_backup.py"
+ST_SELECTION="/tmp/st_backup_selection.txt"
 
+st_tool() { podman exec -i rocm python3 "$ST_TOOL" "$@" 2>&1 | tr -d '\r'; }
+
+st_tool_install() {
+    podman cp "$SCRIPT_DIR/custom_files/SillyTavern/st_backup.py" "rocm:$ST_TOOL" > /dev/null 2>&1 || {
+        whiptail --title "SillyTavern" --msgbox "Could not copy the backup tool into the container." 10 60
+        return 1
+    }
+}
+
+st_category_label() {
+    case "$1" in
+        characters)  echo "Characters (card, chats, sprites, images, tags, notes)" ;;
+        personas)    echo "Personas (avatar, description, lorebook, links)" ;;
+        groups)      echo "Groups (with group chats)" ;;
+        worlds)      echo "Lorebooks" ;;
+        presets)     echo "Presets, themes, Quick Replies, workflows" ;;
+        backgrounds) echo "Backgrounds" ;;
+        extensions)  echo "Extensions (code and their settings)" ;;
+        databank)    echo "Data Bank (global files)" ;;
+        settings)    echo "App settings (settings.json without objects)" ;;
+        secrets)     echo "API keys (secrets.json) - sensitive" ;;
+        config)      echo "Server config (config.yaml)" ;;
+        *)           echo "$1" ;;
+    esac
+}
+
+# $1 listing (category<TAB>id<TAB>label<TAB>ON|OFF), $2 title, $3 action word; fills ST_PICKED with
+# "category<TAB>id" lines. Returns 1 when cancelled.
+st_pick_objects() {
+    local listing="$1" title="$2" action="$3"
+    local cats=() cat count on args=() chosen line
+    ST_PICKED=()
+
+    while IFS= read -r cat; do
+        [ -n "$cat" ] || continue
+        count=$(printf '%s\n' "$listing" | awk -F'\t' -v c="$cat" '$1 == c' | wc -l)
+        on=ON
+        printf '%s\n' "$listing" | awk -F'\t' -v c="$cat" '$1 == c && $4 == "ON"' | grep -q . || on=OFF
+        args+=("$cat" "$(st_category_label "$cat") [${count}]" "$on")
+    done < <(printf '%s\n' "$listing" | cut -f1 | awk '!seen[$0]++')
+
+    if [ ${#args[@]} -eq 0 ]; then
+        whiptail --title "$title" --msgbox "There is nothing to ${action}." 10 60
+        return 1
+    fi
+    chosen=$(whiptail --title "$title" --separate-output --cancel-button "Back" \
+        --checklist "What to ${action}:" 22 78 12 "${args[@]}" 3>&1 1>&2 2>&3) || return 1
+    [ -n "$chosen" ] || return 1
+
+    while IFS= read -r cat; do
+        [ -n "$cat" ] || continue
+        count=$(printf '%s\n' "$listing" | awk -F'\t' -v c="$cat" '$1 == c' | wc -l)
+        if [ "$count" -eq 1 ] && [[ "$cat" =~ ^(databank|settings|secrets|config)$ ]]; then
+            ST_PICKED+=("$(printf '%s\n' "$listing" | awk -F'\t' -v c="$cat" '$1 == c {print $1 "\t" $2}')")
+            continue
+        fi
+        local items=() id label state picked
+        while IFS=$'\t' read -r _ id label state; do
+            items+=("$id" "$label" "$state")
+        done < <(printf '%s\n' "$listing" | awk -F'\t' -v c="$cat" '$1 == c')
+        picked=$(whiptail --title "$title" --separate-output --cancel-button "Back" \
+            --checklist "$(st_category_label "$cat"):" 24 100 16 "${items[@]}" 3>&1 1>&2 2>&3) || return 1
+        while IFS= read -r line; do
+            [ -n "$line" ] && ST_PICKED+=("${cat}"$'\t'"${line}")
+        done <<< "$picked"
+    done <<< "$chosen"
+
+    if [ ${#ST_PICKED[@]} -eq 0 ]; then
+        whiptail --title "$title" --msgbox "Nothing was selected." 10 60
+        return 1
+    fi
+}
+
+st_write_selection() {
+    printf '%s\n' "${ST_PICKED[@]}" | podman exec -i rocm bash -c "cat > '$ST_SELECTION'"
+}
+
+# Turns the tool's report into readable lines; $1 report, $2 title
+st_show_report() {
+    local text
+    text=$(printf '%s\n' "$1" | awk -F'\t' '
+        $1 == "OK"        { ok++;   print "  OK        " $2 ": " $3 " - " $4; next }
+        $1 == "UNCHANGED" { same++; print "  unchanged " $2 ": " $3; next }
+        $1 == "SKIPPED"   { skip++; print "  skipped   " $2 ": " $3 " - " $4; next }
+        $1 == "MISSING"   { print "  MISSING   " $2 ": " $3 " " $4; next }
+        $1 == "NEEDS"     { print "  NEEDS     " $3 ": " $4; next }
+        $1 == "ASIDE"     { print "\n" $4; next }
+        $1 == "WARNING"   { print "WARNING: " $4; next }
+        $1 == "INFO"      { next }
+                          { print }
+        END { printf "\n%d done, %d unchanged, %d skipped\n", ok, same, skip }')
+    whiptail --title "$2" --scrolltext --msgbox "$text" 24 100
+}
+
+st_pick_user() {
+    local users=() u args=()
+    mapfile -t users < <(st_tool users "$ST_ROOT")
+    if [ ${#users[@]} -eq 0 ]; then
+        ST_USER="default-user"
+        return 0
+    fi
+    if [ ${#users[@]} -eq 1 ]; then
+        ST_USER="${users[0]}"
+        return 0
+    fi
+    for u in "${users[@]}"; do args+=("$u" "" "$([ "$u" = "${1:-default-user}" ] && echo ON || echo OFF)"); done
+    ST_USER=$(whiptail --title "SillyTavern" --radiolist "Which SillyTavern user?" 18 60 8 "${args[@]}" \
+        3>&1 1>&2 2>&3) || return 1
+}
+
+perform_sillytavern_backup() {
     basic_container || return 1
+    st_tool_install || return 1
+    podman exec rocm bash -c "[ -f '$ST_ROOT/data/default-user/settings.json' ] || ls '$ST_ROOT/data/'*/settings.json" \
+        > /dev/null 2>&1 || {
+        whiptail --title "Backup" --msgbox "SillyTavern has no user data yet (start it once first)." 10 60
+        return 0
+    }
+    st_pick_user || return 0
+
+    local listing
+    listing=$(st_tool list "$ST_ROOT" "$ST_USER")
+    st_pick_objects "$listing" "Backup" "back up" || return 0
+
+    local deps=""
+    whiptail --title "Backup" --yesno "Also back up what the chosen objects use, even when not ticked?\n\n(lorebooks bound to characters, personas and chats; the members of groups)" 12 70 \
+        && deps="--with-deps"
 
     snapshot_create "SillyTavern" || return 0
-
-    reset_backup_tracking
-
-    log_message "INFO" "Starting SillyTavern backup operation"
-    
-    for choice in $choices; do
-        case $choice in
-            1)
-                backup_file "/AI/SillyTavern" "$SNAPSHOT_DIR" "config.yaml" "config.yaml"
-                ;;
-            2)
-                backup_file "/AI/SillyTavern/data/default-user" "$SNAPSHOT_DIR/data/default-user" "settings.json" "settings.json"
-                ;;
-            3)
-                backup_directory "/AI/SillyTavern/data/default-user/characters" "$SNAPSHOT_DIR/data/default-user/characters" "characters folder"
-                ;;
-            4)
-                backup_directory "/AI/SillyTavern/data/default-user/groups" "$SNAPSHOT_DIR/data/default-user/groups" "groups folder"
-                ;;
-            5)
-                backup_directory "/AI/SillyTavern/data/default-user/worlds" "$SNAPSHOT_DIR/data/default-user/worlds" "worlds folder"
-                ;;
-            6)
-                backup_directory "/AI/SillyTavern/data/default-user/chats" "$SNAPSHOT_DIR/data/default-user/chats" "chats folder"
-                ;;
-            7)
-                backup_directory "/AI/SillyTavern/data/default-user/group chats" "$SNAPSHOT_DIR/data/default-user/group chats" "group chats folder"
-                ;;
-            8)
-                backup_directory "/AI/SillyTavern/data/default-user/User Avatars" "$SNAPSHOT_DIR/data/default-user/User Avatars" "User Avatars folder"
-                ;;
-            9)
-                backup_directory "/AI/SillyTavern/data/default-user/backgrounds" "$SNAPSHOT_DIR/data/default-user/backgrounds" "backgrounds folder"
-                ;;
-            10)
-                backup_directory "/AI/SillyTavern/data/default-user/themes" "$SNAPSHOT_DIR/data/default-user/themes" "themes folder"
-                ;;
-            11)
-                backup_directory "/AI/SillyTavern/data/default-user/TextGen Settings" "$SNAPSHOT_DIR/data/default-user/TextGen Settings" "TextGen Settings folder"
-                ;;
-            12)
-                backup_directory "/AI/SillyTavern/data/default-user/context" "$SNAPSHOT_DIR/data/default-user/context" "context folder"
-                ;;
-            13)
-                backup_directory "/AI/SillyTavern/data/default-user/instruct" "$SNAPSHOT_DIR/data/default-user/instruct" "instruct folder"
-                ;;
-            14)
-                backup_directory "/AI/SillyTavern/data/default-user/sysprompt" "$SNAPSHOT_DIR/data/default-user/sysprompt" "sysprompt folder"
-                ;;
-        esac
-    done
-    
-    snapshot_manifest "SillyTavern"
-
-    log_message "INFO" "SillyTavern backup operation completed"
-    generate_backup_summary "Backup"
+    st_write_selection
+    echo "Backing up SillyTavern to ${SNAPSHOT_DIR}..."
+    local report
+    report=$(st_tool backup "$ST_ROOT" "$ST_USER" "$SNAPSHOT_DIR" "$ST_SELECTION" $deps)
+    podman exec rocm rm -f "$ST_SELECTION" > /dev/null 2>&1
+    st_show_report "$report" "Backup ${SNAPSHOT_DIR##*/}"
 }
 
 perform_sillytavern_restore() {
-    local choices="$1"
-
     [ -n "${SNAPSHOT_DIR:-}" ] || return 1
+    st_tool_install || return 1
 
-    reset_backup_tracking
+    if ! podman exec rocm test -f "${SNAPSHOT_DIR}/manifest.json"; then
+        whiptail --title "Restore" --msgbox "${SNAPSHOT_NAME} was made by the old backup system, which this restore cannot read.\n\nIts files are in ~/AI/Backups/SillyTavern/${SNAPSHOT_NAME}." 12 70
+        return 0
+    fi
 
-    log_message "INFO" "Starting SillyTavern restore operation from ${SNAPSHOT_NAME}"
-    
-    for choice in $choices; do
-        case $choice in
-            1)
-                restore_file "$SNAPSHOT_DIR" "/AI/SillyTavern" "config.yaml" "config.yaml"
-                ;;
-            2)
-                restore_file "$SNAPSHOT_DIR/data/default-user" "/AI/SillyTavern/data/default-user" "settings.json" "settings.json"
-                ;;
-            3)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/characters" "/AI/SillyTavern/data/default-user/characters" "characters folder"
-                ;;
-            4)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/groups" "/AI/SillyTavern/data/default-user/groups" "groups folder"
-                ;;
-            5)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/worlds" "/AI/SillyTavern/data/default-user/worlds" "worlds folder"
-                ;;
-            6)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/chats" "/AI/SillyTavern/data/default-user/chats" "chats folder"
-                ;;
-            7)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/group chats" "/AI/SillyTavern/data/default-user/group chats" "group chats folder"
-                ;;
-            8)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/User Avatars" "/AI/SillyTavern/data/default-user/User Avatars" "User Avatars folder"
-                ;;
-            9)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/backgrounds" "/AI/SillyTavern/data/default-user/backgrounds" "backgrounds folder"
-                ;;
-            10)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/themes" "/AI/SillyTavern/data/default-user/themes" "themes folder"
-                ;;
-            11)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/TextGen Settings" "/AI/SillyTavern/data/default-user/TextGen Settings" "TextGen Settings folder"
-                ;;
-            12)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/context" "/AI/SillyTavern/data/default-user/context" "context folder"
-                ;;
-            13)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/instruct" "/AI/SillyTavern/data/default-user/instruct" "instruct folder"
-                ;;
-            14)
-                restore_directory "$SNAPSHOT_DIR/data/default-user/sysprompt" "/AI/SillyTavern/data/default-user/sysprompt" "sysprompt folder"
-                ;;
-        esac
-    done
-    
-    log_message "INFO" "SillyTavern restore operation completed"
-    generate_backup_summary "Restore"
+    local pid
+    pid=$(st_tool running "$ST_ROOT")
+    if [ -n "$pid" ]; then
+        whiptail --title "Restore" --yesno "SillyTavern is running. It has to be stopped for a restore (it would overwrite settings.json).\n\nStop it now?" 12 70 \
+            || return 0
+        podman exec rocm kill "$pid" > /dev/null 2>&1
+        sleep 3
+    fi
+
+    local from_user
+    from_user=$(podman exec rocm python3 -c "import json; print(json.load(open('${SNAPSHOT_DIR}/manifest.json'))['user'])" 2>/dev/null | tr -d '\r')
+    st_pick_user "$from_user" || return 0
+
+    local listing
+    if podman exec rocm test -f "$ST_ROOT/data/$ST_USER/settings.json"; then
+        listing=$(st_tool contents "$SNAPSHOT_DIR" "$ST_ROOT" "$ST_USER")
+    else
+        listing=$(st_tool contents "$SNAPSHOT_DIR")
+    fi
+    st_pick_objects "$listing" "Restore from ${SNAPSHOT_NAME}" "restore" || return 0
+
+    local mode
+    mode=$(whiptail --title "Restore" --radiolist \
+        "When an object is already there and differs from the backup:\n(objects identical to the backup are left alone in every mode)" 18 100 4 \
+        merge     "add what is missing (deleted chats, lost tags); keep everything else" ON \
+        skip      "leave it as it is" OFF \
+        overwrite "put the backup's version back (replaced files are kept in backups/)" OFF \
+        copy      "characters, personas, groups: restore as a copy next to it" OFF \
+        3>&1 1>&2 2>&3) || return 0
+
+    local deps=""
+    whiptail --title "Restore" --yesno "Also restore what the chosen objects use, when the backup has it?\n\n(lorebooks, group members)" 12 70 \
+        && deps="--with-deps"
+
+    st_write_selection
+    echo "Restoring SillyTavern from ${SNAPSHOT_NAME} (a SillyTavern that was never started is started once to create its data)..."
+    local report
+    report=$(st_tool restore "$ST_ROOT" "$ST_USER" "$SNAPSHOT_DIR" "$ST_SELECTION" --conflict "$mode" $deps)
+    podman exec rocm rm -f "$ST_SELECTION" > /dev/null 2>&1
+    st_show_report "$report" "Restore from ${SNAPSHOT_NAME}"
 }
