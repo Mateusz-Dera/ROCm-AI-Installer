@@ -65,7 +65,7 @@ RUN echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/amdrocm.gpg] https://stabl
 RUN apt-get update
 
 ARG TARGET_GFX_ALL=gfx1100
-ARG ROCM_VERSION=10.1
+ARG ROCM_VERSION=10.2
 
 RUN set -eu; \
     pkgs=""; \

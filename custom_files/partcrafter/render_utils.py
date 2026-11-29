@@ -30,7 +30,7 @@ def render(
     if light is not None:
         light_node = scene.add(light, pose=pose)
     image, depth = renderer.render(
-        scene, 
+        scene,
         flags=flags
     )
     scene.remove_node(camera_node)
@@ -115,18 +115,18 @@ def render_views_around_mesh(
     fov: float = 40.0,
     light_intensity: Optional[float] = 5.0,
     znear: float = 0.1,
-    zfar: float = 10.0, 
+    zfar: float = 10.0,
     normalize_depth: bool = False,
     flags: int = RenderFlags.NONE,
-    return_depth: bool = False, 
+    return_depth: bool = False,
     return_type: Literal['pil', 'ndarray'] = 'pil'
 ) -> Union[
-        List[Image.Image], 
-        List[np.ndarray], 
-        Tuple[List[Image.Image], List[Image.Image]], 
+        List[Image.Image],
+        List[np.ndarray],
+        Tuple[List[Image.Image], List[Image.Image]],
         Tuple[List[np.ndarray], List[np.ndarray]]
     ]:
-    
+
     if not isinstance(mesh, (trimesh.Trimesh, trimesh.Scene)):
         raise ValueError("mesh must be a trimesh.Trimesh or trimesh.Scene object")
     if isinstance(mesh, trimesh.Trimesh):
@@ -134,7 +134,7 @@ def render_views_around_mesh(
 
     scene = pyrender.Scene.from_trimesh_scene(mesh)
     light = pyrender.DirectionalLight(
-        color=np.ones(3), 
+        color=np.ones(3),
         intensity=light_intensity
     ) if light_intensity is not None else None
     camera = pyrender.PerspectiveCamera(
@@ -146,15 +146,15 @@ def render_views_around_mesh(
     renderer = pyrender.OffscreenRenderer(*image_size)
 
     camera_poses = create_circular_camera_poses(
-        num_views, 
-        radius, 
+        num_views,
+        radius,
         axis = axis
     )
 
     images, depths = [], []
     for pose in camera_poses:
         image, depth = render(
-            scene, renderer, camera, pose, light, 
+            scene, renderer, camera, pose, light,
             normalize_depth=normalize_depth,
             flags=flags,
             return_type=return_type
@@ -180,15 +180,15 @@ def render_normal_views_around_mesh(
     zfar: float = 10.0,
     normalize_depth: bool = False,
     flags: int = RenderFlags.NONE,
-    return_depth: bool = False, 
+    return_depth: bool = False,
     return_type: Literal['pil', 'ndarray'] = 'pil'
 ) -> Union[
-        List[Image.Image], 
-        List[np.ndarray], 
-        Tuple[List[Image.Image], List[Image.Image]], 
+        List[Image.Image],
+        List[np.ndarray],
+        Tuple[List[Image.Image], List[Image.Image]],
         Tuple[List[np.ndarray], List[np.ndarray]]
     ]:
-    
+
     if not isinstance(mesh, (trimesh.Trimesh, trimesh.Scene)):
         raise ValueError("mesh must be a trimesh.Trimesh or trimesh.Scene object")
     if isinstance(mesh, trimesh.Scene):
@@ -201,8 +201,8 @@ def render_normal_views_around_mesh(
     )
     mesh = trimesh.Scene(mesh)
     return render_views_around_mesh(
-        mesh, num_views, radius, axis, 
-        image_size, fov, light_intensity, znear, zfar, 
+        mesh, num_views, radius, axis,
+        image_size, fov, light_intensity, znear, zfar,
         normalize_depth, flags,
         return_depth, return_type
     )
@@ -227,7 +227,7 @@ def create_camera_pose_on_sphere(
     ])
     R = np.eye(4)
     R[:3, :3] = rotation_matrix_from_vectors(
-        np.array([0.0, 0.0, 1.0]), 
+        np.array([0.0, 0.0, 1.0]),
         position
     )
     pose = R @ canonical_pose
@@ -241,20 +241,20 @@ def render_single_view(
     image_size: tuple = (512, 512),
     fov: float = 40.0,
     light_intensity: Optional[float] = 5.0,
-    num_env_lights: int = 0, 
+    num_env_lights: int = 0,
     znear: float = 0.1,
     zfar: float = 10.0,
     normalize_depth: bool = False,
     flags: int = RenderFlags.NONE,
-    return_depth: bool = False, 
+    return_depth: bool = False,
     return_type: Literal['pil', 'ndarray'] = 'pil'
 ) -> Union[
-        Image.Image, 
-        np.ndarray, 
-        Tuple[Image.Image, Image.Image], 
+        Image.Image,
+        np.ndarray,
+        Tuple[Image.Image, Image.Image],
         Tuple[np.ndarray, np.ndarray]
     ]:
-    
+
     if not isinstance(mesh, (trimesh.Trimesh, trimesh.Scene)):
         raise ValueError("mesh must be a trimesh.Trimesh or trimesh.Scene object")
     if isinstance(mesh, trimesh.Trimesh):
@@ -262,7 +262,7 @@ def render_single_view(
 
     scene = pyrender.Scene.from_trimesh_scene(mesh)
     light = pyrender.DirectionalLight(
-        color=np.ones(3), 
+        color=np.ones(3),
         intensity=light_intensity
     ) if light_intensity is not None else None
     camera = pyrender.PerspectiveCamera(
@@ -337,18 +337,18 @@ def render_normal_single_view(
     )
     mesh = trimesh.Scene(mesh)
     return render_single_view(
-        mesh, azimuth, elevation, radius, 
+        mesh, azimuth, elevation, radius,
         image_size, fov, light_intensity, znear, zfar,
-        normalize_depth, flags, 
+        normalize_depth, flags,
         return_depth, return_type
     )
 
 def export_renderings(
     images: List[Image.Image],
     export_path: str,
-    fps: int = 36, 
+    fps: int = 36,
     loop: int = 0
-): 
+):
     export_type = export_path.split('.')[-1]
     if export_type == 'mp4':
         export_to_video(
@@ -367,12 +367,12 @@ def export_renderings(
         )
     else:
         raise ValueError(f'Unknown export type: {export_type}')
-    
+
 def make_grid_for_images_or_videos(
     images_or_videos: Union[List[Image.Image], List[List[Image.Image]]],
-    nrow: int = 4, 
-    padding: int = 0, 
-    pad_value: int = 0, 
+    nrow: int = 4,
+    padding: int = 0,
+    pad_value: int = 0,
     image_size: tuple = (512, 512),
     return_type: Literal['pil', 'ndarray'] = 'pil'
 ) -> Union[Image.Image, List[Image.Image], np.ndarray]:

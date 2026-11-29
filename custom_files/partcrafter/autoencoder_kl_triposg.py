@@ -8,7 +8,9 @@ from diffusers.models.attention_processor import Attention, AttentionProcessor
 from diffusers.models.autoencoders.vae import DecoderOutput
 from diffusers.models.modeling_outputs import AutoencoderKLOutput
 from diffusers.models.modeling_utils import ModelMixin
-from diffusers.models.normalization import FP32LayerNorm, LayerNorm
+from diffusers.models.normalization import FP32LayerNorm
+# diffusers no longer re-exports LayerNorm; it was an alias of torch's
+from torch.nn import LayerNorm
 from diffusers.utils import logging
 from diffusers.utils.accelerate_utils import apply_forward_hook
 from einops import repeat

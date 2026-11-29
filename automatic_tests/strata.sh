@@ -74,13 +74,19 @@ main() {
     [ "${shards:-0}" -gt 0 ] || abort "${LABEL}: no .gguf files in ${DATA_DIR}/models"
     pass "Model files in ${DATA_DIR}/models (${shards} .gguf)"
 
-    container_file_exists "${APP_DIR}/engine/strata" \
-        || abort "${LABEL}: the HIP engine ${APP_DIR}/engine/strata was not built"
-    pass "HIP engine built"
+    # 0.1.7x moved the Python side and the engine into terminal/
+    local engine
+    for engine in "${APP_DIR}/terminal/engine/strata" "${APP_DIR}/engine/strata" ""; do
+        [ -n "$engine" ] && container_file_exists "$engine" && break
+    done
+    [ -n "$engine" ] || abort "${LABEL}: the HIP engine (terminal/engine/strata) was not built"
+    ctr "ldd '${engine}' | grep -q libamdhip64" \
+        || abort "${LABEL}: ${engine} is not linked against the HIP runtime"
+    pass "HIP engine built (${engine#${APP_DIR}/})"
 
     start_app "$FOLDER" "$LLAMA_LOG"
 
-    # setup.py checks the install first, then execv()s into serve/server.py
+    # setup.py checks the install first, then execv()s into (terminal/)serve/server.py
     info "Waiting for setup.py to hand over to the server..."
     local waited=0
     until [ -n "$(app_pid "$SERVER_PROC")" ]; do

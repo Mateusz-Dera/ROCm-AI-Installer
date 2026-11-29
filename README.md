@@ -3,7 +3,7 @@ Installation scripts for an AI applications using ROCm on Linux.
 
 ## Info:
 [![Version](https://img.shields.io/badge/Version-18-grey.svg?labelColor=white)](https://github.com/Mateusz-Dera/ROCm-AI-Installer/blob/main/README.md)
-![ROCm](https://img.shields.io/badge/ROCm-10.1-grey.svg?labelColor=white)
+![ROCm](https://img.shields.io/badge/ROCm-10.2-grey.svg?labelColor=white)
 
 [![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)](#)
 [![Podman](https://img.shields.io/badge/Podman-892CA0?logo=podman&logoColor=fff)](#)
@@ -25,7 +25,7 @@ Installation scripts for an AI applications using ROCm on Linux.
 |RAM|64GB DDR5 6600MHz|
 |Motherboard|Gigabyte X870 AORUS ELITE WIFI7 (BIOS F8)|
 |OS|Debian 13.6|
-|Kernel|6.12.107+deb13-amd64|
+|Kernel|7.2.12+deb13-amd64|
 
 ###  Text generation:
 |Name|Links|API|GUI|Additional information|
@@ -70,7 +70,6 @@ Installation scripts for an AI applications using ROCm on Linux.
 |Idol|[speridlabs/idol-sdk](https://github.com/speridlabs/idol-sdk)<br> [speridlabs/idol](https://huggingface.co/speridlabs/idol)|-|7860|1. Needs a Hugging Face token with access to [DINOv3 ViT-H+](https://huggingface.co/facebook/dinov3-vith16plus-pretrain-lvd1689m).<br> 2. Takes the FLUX.2 VAE from [FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) instead of the gated FLUX.2-dev.|
 |JoVox|[yuyujunjun/JoVox](https://github.com/yuyujunjun/JoVox)<br> [xiangjuntang/JoVox-64](https://huggingface.co/xiangjuntang/JoVox-64)<br> [pwilkin/trellis.cpp](https://github.com/pwilkin/trellis.cpp)|-|7860|1. Added custom simple UI.<br> 2. Needs a Hugging Face token with access to [DINOv3 ViT-L](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m).<br> 3. The mesh stage (second stage of TRELLIS.2) runs in trellis.cpp, patched to take the JoVox voxel structure.<br> 4. The voxels are coloured from the textured mesh.|
 |Direct3D-S2|[DreamTechAI/Direct3D-S2](https://github.com/DreamTechAI/Direct3D-S2)<br> [wushuang98/Direct3D-S2](https://huggingface.co/wushuang98/Direct3D-S2)|-|7860|1. Added custom simple UI.<br> 2. torchsparse is replaced by a pure-PyTorch stand-in (only the submanifold convolutions the model uses).<br> 3. Models are kept in RAM and moved to the GPU only for their stage.|
-|SkinTokens|[VAST-AI-Research/SkinTokens](https://github.com/VAST-AI-Research/SkinTokens)<br> [VAST-AI/SkinTokens](https://huggingface.co/VAST-AI/SkinTokens)|-|7860|1. Added custom simple UI.<br> 2. Rigs a mesh (.glb, .fbx, .obj): skeleton and skinning weights, exported as a rigged GLB.<br> 3. Attention runs through PyTorch SDPA instead of flash-attn.|
 |LATO.2|[LoHhhha/LATO.2](https://github.com/LoHhhha/LATO.2)<br> [0x4c48/LATO.2](https://huggingface.co/0x4c48/LATO.2)<br> [microsoft/TRELLIS-image-large](https://huggingface.co/microsoft/TRELLIS-image-large)|-|7860|1. Added custom simple UI.<br> 2. Image to mesh and mesh to mesh (remeshing) with a chosen vertex count.<br> 3. spconv and torch_scatter are replaced by pure-PyTorch stand-ins (1x1x1 kernels keep spconv's untransposed weight layout the checkpoints were trained with); only the CPU voxeliser of o_voxel is built.<br> 4. The triangles are wound consistently and face outwards (upstream leaves their order random, so viewers hide half of them).
 |AutoRemesher|[huxingyi/autoremesher](https://github.com/huxingyi/autoremesher)|-|-|1. Automatic quad-remeshing tool.|
 
@@ -107,7 +106,7 @@ sudo usermod -aG video,render $USER
 git clone https://github.com/Mateusz-Dera/ROCm-AI-Installer.git
 ```
 
-5\. Run installer. 
+5\. Run installer.
 ```bash
 ./install.sh
 ```

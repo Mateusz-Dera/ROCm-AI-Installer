@@ -150,7 +150,6 @@ detect_gpu_archs() {
 }
 
 configure_gfx() {
-    local quiet="${1:-}"
     local detected preselect entries=() tag desc state extra selected primary chosen
     local -a picked
 
@@ -199,8 +198,6 @@ configure_gfx() {
 
     GFX_VERSION="${picked[0]}"
     save_config
-
-    [ -n "$quiet" ] && return 0
 
     whiptail --title "Success" \
         --msgbox "Architectures: ${GFX_LIST//;/ }\n\nPackages are installed for all of them.\nEach application asks which card to use when it is installed." \
@@ -266,8 +263,6 @@ create_container() {
         whiptail --title "Error" --msgbox "podman-compose is not installed!\n\nPlease install Podman first from the Basic Install menu." 10 60 2>&1 > /dev/tty
         return
     fi
-
-    configure_gfx quiet
 
     if whiptail --title "Create Container" --yesno "This will:\n1. Stop and remove existing container\n2. Build new container (podman-compose build)\n3. Start container (podman-compose up -d)\n\nArchitectures: ${GFX_LIST//;/ }\n\nContinue?" 16 60 2>&1 > /dev/tty; then
         if [ -n "$AI_DIR" ]; then
@@ -470,7 +465,7 @@ llama_cpp_restore() {
 sillytavern() {
     second=true
     while $second; do
-        
+
         choice=$(whiptail --title "SillyTavern" --cancel-button "Back" --menu "Choose an option:" 15 100 4 \
             1 "Backup" \
             2 "Install" \
@@ -478,12 +473,12 @@ sillytavern() {
             4 "Delete a backup" \
             2>&1 > /dev/tty)
         status=$?
-        
+
 
         if [ $status -ne 0 ]; then
             return 0
         fi
-        
+
         case "$choice" in
             "1")
                 sillytavern_backup
@@ -523,7 +518,7 @@ sillytavern_restore() {
 text_generation() {
     second=true
     while $second; do
-        
+
         choice=$(whiptail --title "Text generation" --cancel-button "Back" --menu "Choose an option:" 15 100 4 \
             1 "llama.cpp TurboQuant" \
             2 "SillyTavern" \
@@ -564,7 +559,7 @@ text_generation() {
 image_generation() {
     second=true
     while $second; do
-        
+
         choice=$(whiptail --title "Image generation" --cancel-button "Back" --menu "Choose an option:" 15 100 2 \
             1 "ComfyUI" \
             2 "Install Krea 2 Turbo + Edit" \
@@ -729,9 +724,8 @@ d3_generation() {
             5 "Install Idol" \
             6 "Install JoVox" \
             7 "Install Direct3D-S2" \
-            8 "Install SkinTokens (auto-rigging)" \
-            9 "Install LATO.2" \
-            10 "Install AutoRemesher (retopology helper, non-AI)" \
+            8 "Install LATO.2" \
+            9 "Install AutoRemesher (retopology helper, non-AI)" \
             2>&1 > /dev/tty)
 
         case "$choice" in
@@ -757,12 +751,9 @@ d3_generation() {
                 install_direct3d_s2
                 ;;
             "8")
-                install_skintokens
-                ;;
-            "9")
                 install_lato2
                 ;;
-            "10")
+            "9")
                 install_autoremesher
                 ;;
             "")
@@ -775,7 +766,7 @@ d3_generation() {
                 ;;
         esac
         status=$?
-        
+
 
         if [ $status -ne 0 ]; then
             return 0

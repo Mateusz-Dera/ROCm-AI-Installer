@@ -37,10 +37,14 @@ patch("src/trellis_args.cpp",
       '        else if (a == "--voxply")               { p.voxply = true; }')
 
 patch("src/trellis_cli.cpp",
-      '    printf("[3/6] sparse-structure flow + decode\\n");\n'
       '    vector<std::array<int,3>> coords;\n'
-      '    {\n',
+      '    // Refine:',
       '    vector<std::array<int,3>> coords, coords64;\n'
+      '    // Refine:')
+
+patch("src/trellis_cli.cpp",
+      '    printf("[3/6] sparse-structure flow + decode\\n");\n'
+      '    {\n',
       '    if (!cfg.coords.empty()) {\n'
       '        printf("[3/6] sparse structure from %s\\n", cfg.coords.c_str());\n'
       '        FILE* cf = fopen(cfg.coords.c_str(), "r");\n'
@@ -76,12 +80,13 @@ patch("src/trellis_cli.cpp",
 
 patch("src/trellis_cli.cpp",
       '        int hr_res = hr_target;\n'
-      '        for (;;) {\n',
+      '        shc = quantize_with_backoff(hr_coords, 512, hr_target, max_tok, pix, hr_res);\n',
       '        int hr_res = coords64.empty() ? hr_target : 1024;\n'
       '        if (!coords64.empty()) {\n'
       '            shc = coords64;\n'
       '            printf("      HR structure from --coords @res1024 (grid 64) = %d tokens\\n", (int)shc.size());\n'
-      '        }\n'
-      '        for (; coords64.empty();) {\n')
+      '        } else {\n'
+      '        shc = quantize_with_backoff(hr_coords, 512, hr_target, max_tok, pix, hr_res);\n'
+      '        }\n')
 
 print("trellis.cpp --coords patch applied")

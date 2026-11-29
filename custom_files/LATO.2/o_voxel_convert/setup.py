@@ -19,7 +19,7 @@ setup(
             name="o_voxel._C",
             sources=[os.path.join(SRC, "src/convert/flexible_dual_grid.cpp"), os.path.join(HERE, "ext.cpp")],
             include_dirs=[os.path.join(SRC, "src"), os.path.join(SRC, "third_party/eigen")],
-            extra_compile_args=["-O3", "-std=c++17"],
+            extra_compile_args=["-O3", "-std=c++20"],
         )
     ],
     cmdclass={"build_ext": BuildExtension},

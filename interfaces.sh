@@ -62,9 +62,9 @@ basic_venv(){
     podman exec -it rocm bash -c "cd /AI/$FOLDER && uv venv --python $PYTHON"
 }
 
-# torch for applications without a pinned list. 2.14 has no stable torchvision on AMD's index yet
-ROCM_TORCH="2.13.0+rocm10.1.0"
-ROCM_TORCHVISION="0.28.0+rocm10.1.0"
+# torch for applications without a pinned list. 2.15 has no torchvision on AMD's index yet
+ROCM_TORCH="2.14.0+rocm10.2.0"
+ROCM_TORCHVISION="0.29.2+rocm10.2.0"
 
 ROCM_WHEEL_ARCHS="gfx1010 gfx1011 gfx1012 gfx1030 gfx1031 gfx1032 gfx1033 \
 gfx1034 gfx1035 gfx1036 gfx1100 gfx1101 gfx1102 gfx1103 gfx1150 gfx1151 \
@@ -240,7 +240,7 @@ basic_pip(){
 # ----- llama.cpp -----
 
 LLAMA_TQ_REPO="https://github.com/TheTom/llama-cpp-turboquant"
-LLAMA_TQ_COMMIT="4185b90a0926e77ac72ed6248b0ac3e1812c55b8"
+LLAMA_TQ_COMMIT="f7c3638e83ff6ee2c8c1ccd7db642dbe2360eccf"
 
 LLAMA_TQ_HF="https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/main"
 LLAMA_TQ_MODEL="gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"
@@ -354,12 +354,23 @@ install_koboldcpp() {
 
 # ----- vLLM -----
 
+# AMD publishes vLLM for rocm10.1 only so far, so its venv stays on the matching torch (the wheels carry
+# their own ROCm libraries and run in the 10.2 container)
 VLLM_ROCM_BASE="https://rocm.frameworks.amd.com/whl-multi-arch"
 VLLM_ROCM_WHEEL="vllm-0.29.1.dev0%2Brocm10.1.0.g98dff2a81.d20261002-cp314-cp314-linux_x86_64.whl"
 VLLM_ROCM_FLASH="flash_attn-2.8.3-cp314-cp314-linux_x86_64.whl"
 VLLM_ROCM_TORCH="2.13.0+rocm10.1.0"
 VLLM_ROCM_TORCHVISION="0.28.0+rocm10.1.0"
 VLLM_ROCM_TORCHAUDIO="2.11.0.2+rocm10.1.0"
+
+# AMD's flash-attn wheel is built against Triton 3.8; Triton 3.9 (torch 2.14) refuses its autotune keys
+flash_attn_triton_patch() {
+    local FOLDER=$1
+    podman cp "$SCRIPT_DIR/custom_files/flash_attn/triton_autotune_keys_patch.py" "rocm:/tmp/fa_autotune_patch.py"
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && .venv/bin/python /tmp/fa_autotune_patch.py \
+        \$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()[\"purelib\"])'); \
+        rc=\$?; rm -f /tmp/fa_autotune_patch.py; exit \$rc"
+}
 
 vllm_rocm_install() {
     local FOLDER=$1
@@ -536,7 +547,7 @@ comfy_wait() {
 # Strata
 install_strata() {
     REPO="https://github.com/Niko1221/Strata"
-    COMMIT="c1ff07f1a1817594811c960039571c6e268fe89a"
+    COMMIT="8db8753d55850a1e36cf61db19faf8f08fa90f30"
     FOLDER=$(basename "$REPO")
     local GPU_IDX
 
@@ -561,7 +572,7 @@ install_strata() {
 # ComfyUI
 install_comfyui() {
     REPO="https://github.com/Comfy-Org/ComfyUI"
-    COMMIT="74eb0c4b8a1a894e7210326882a8d9a016e37ccb"
+    COMMIT="5f0d863aa0c52425ff27d48747bc45f9ab83c454"
     TUNABLEOP=""
     COMMAND="PYTORCH_CUDA_ALLOC_CONF=max_split_size_mb:512 TORCH_BLAS_PREFER_HIPBLASLT=1 $TUNABLEOP uv run main.py --listen 0.0.0.0 --disable-dynamic-vram --enable-manager --preview-method auto --dont-upcast-attention --bf16-vae --use-pytorch-cross-attention --reserve-vram 2.0"
     FOLDER=$(basename "$REPO")
@@ -742,7 +753,7 @@ g++ -shared -fPIC -Wl,-soname,libmpi_cxx.so.40 \
 # OmniVoice
 install_omnivoice(){
     REPO="https://github.com/k2-fsa/OmniVoice"
-    COMMIT="08be0b4ccbac3e13e374e86fbfead4b4cac343e2"
+    COMMIT="4d5ed0f0621507e8aebd4560bde316549e85c553"
     COMMAND="omnivoice-demo --ip 0.0.0.0 --port 7860"
     FOLDER=$(basename "$REPO")
 
@@ -825,6 +836,11 @@ install_partcrafter(){
     podman cp "$SCRIPT_DIR/custom_files/partcrafter/render_utils.py" "rocm:/AI/$FOLDER/src/utils/render_utils.py"
     podman cp "$SCRIPT_DIR/custom_files/partcrafter/partcrafter_webui.py" "rocm:/AI/$FOLDER/partcrafter_webui.py"
     podman cp "$SCRIPT_DIR/custom_files/partcrafter/autoencoder_kl_triposg.py" "rocm:/AI/$FOLDER/src/models/autoencoders/autoencoder_kl_triposg.py"
+    # diffusers no longer re-exports LayerNorm (it was an alias of torch's)
+    podman exec -t rocm bash -c "cd /AI/$FOLDER && \
+        sed -i '/^from diffusers.models.normalization import (/,/^)/{/^    LayerNorm,\$/d}' src/models/transformers/partcrafter_transformer.py && \
+        sed -i 's/^from diffusers.models.modeling_utils import ModelMixin\$/&\nfrom torch.nn import LayerNorm/' src/models/transformers/partcrafter_transformer.py && \
+        grep -q '^from torch.nn import LayerNorm' src/models/transformers/partcrafter_transformer.py"
 
     FRESH_SOURCE="accelerate diffusers einops gradio huggingface_hub imageio numpy omegaconf opencv-python pyrender scikit-image scikit-learn transformers trimesh" \
         basic_requirements "$REPO"
@@ -838,7 +854,7 @@ install_partcrafter(){
 # ----- trellis.cpp -----
 
 TRELLIS_CPP_REPO="https://github.com/pwilkin/trellis.cpp"
-TRELLIS_CPP_COMMIT="6851891d706e2e26a8bb9dd99f28de851d68b64d"
+TRELLIS_CPP_COMMIT="7c600c64b547fddb989c66df0b1cb045add788ed"
 TRELLIS_CPP_HF="ilintar/trellis2-gguf"
 TRELLIS_CPP_PORT="8081"
 TRELLIS_CPP_UI_PORT="7860"
@@ -1057,7 +1073,7 @@ triposplat_vendor_viewer() {
 # Idol
 install_idol(){
     REPO="https://github.com/speridlabs/idol-sdk"
-    COMMIT="8db700349a5570aac390e4780fa32e3eed6b587a"
+    COMMIT="52e558a77b8a4d5a59c68dcf1472a3b4f9ecd11a"
     COMMAND="cd demo && GRADIO_SERVER_NAME=0.0.0.0 GRADIO_SERVER_PORT=7860 python app.py"
     FOLDER=$(basename "$REPO")
 
@@ -1128,7 +1144,7 @@ JOVOX_TRELLIS2_COMMIT="5565d24"
 
 install_jovox(){
     REPO="https://github.com/yuyujunjun/JoVox"
-    COMMIT="7ea5a4c5a84ae573f775d723f4438d707c2a732c"
+    COMMIT="ef8d3a2364773d76c1ec5b935f68159c253a14cf"
     FOLDER=$(basename "$REPO")
 
     GPU_APP=1
@@ -1142,6 +1158,7 @@ install_jovox(){
     # flash-attn is AMD's ROCm build, the sparse attention of TRELLIS.2 needs its varlen kernels
     FRESH_SOURCE="easydict flow-matching gradio huggingface_hub imageio kornia numpy omegaconf opencv-python-headless pandas pillow plyfile safetensors timm tqdm transformers trimesh zstandard" \
         FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+    flash_attn_triton_patch "$FOLDER" || return 1
 
     # The model opens an nvdiffrast context it only uses for training renders
     podman exec -t rocm bash -c "python3 - << 'PYEOF'
@@ -1221,6 +1238,17 @@ install_direct3d_s2(){
     # varlen kernels); setuptools and ninja build udf_ext; utils3d at the commit TRELLIS uses
     FRESH_SOURCE="diffusers einops gradio huggingface_hub igraph kornia ninja numpy omegaconf pillow pymeshfix pyvista scikit-image setuptools timm tqdm transformers>=4.57,<5 trimesh utils3d@git+https://github.com/EasternJournalist/utils3d.git@9a4eb15e4021b67b12c460c7057d642626897ec8" \
         FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+    flash_attn_triton_patch "$FOLDER" || return 1
+
+    # The spatial sparse attention kernels use block pointers, which Triton 3.9 no longer has
+    podman cp "$SCRIPT_DIR/custom_files/Direct3D-S2/triton_block_ptr_patch.py" "rocm:/tmp/triton_block_ptr_patch.py"
+    if ! podman exec -t rocm bash -c "cd /AI/$FOLDER/direct3d_s2/modules/sparse/attention/spatial_sparse_attention/ops && \
+        python3 /tmp/triton_block_ptr_patch.py compressed_attention.py selection_attention.py"; then
+        podman exec rocm rm -f /tmp/triton_block_ptr_patch.py
+        echo "Error: the Triton block pointer patch did not apply to Direct3D-S2."
+        return 1
+    fi
+    podman exec rocm rm -f /tmp/triton_block_ptr_patch.py
 
     # torchsparse is CUDA with inline PTX - a pure-PyTorch stand-in with the same layout takes its place
     podman cp "$SCRIPT_DIR/custom_files/Direct3D-S2/torchsparse_shim" "rocm:/tmp/torchsparse_shim"
@@ -1247,40 +1275,6 @@ install_direct3d_s2(){
     basic_run "$REPO" "python direct3d_s2_webui.py --ip 0.0.0.0 --port 7860"
 }
 
-# SkinTokens
-install_skintokens(){
-    REPO="https://github.com/VAST-AI-Research/SkinTokens"
-    COMMIT="273b691d35989d71cd17ff2895fdc735097b92d1"
-    FOLDER=$(basename "$REPO")
-
-    GPU_APP=1
-    basic_container
-    basic_git "$REPO" "$COMMIT"
-    # bpy (Blender as a module) is only built for Python 3.13
-    basic_venv "$REPO" "3.13"
-    # scipy and requests are imported but missing from the upstream list
-    FRESH_EXTRA="scipy requests" basic_requirements "$REPO"
-
-    # flash-attn has no ROCm wheel for Python 3.13: attention goes through SDPA; diffusers no longer has its
-    # LayerNorm alias (torch's own is used); the Blender export server unpickles what it receives, so it
-    # listens on localhost only
-    podman cp "$SCRIPT_DIR/custom_files/SkinTokens/rocm.patch" "rocm:/tmp/skintokens_rocm.patch"
-    if ! podman exec rocm bash -c "cd /AI/$FOLDER && git apply /tmp/skintokens_rocm.patch"; then
-        podman exec rocm rm -f /tmp/skintokens_rocm.patch
-        echo "Error: the ROCm patch did not apply to SkinTokens."
-        return 1
-    fi
-    podman exec rocm rm -f /tmp/skintokens_rocm.patch
-
-    podman exec -t rocm bash -c "cd /AI/$FOLDER && source .venv/bin/activate && export HF_HUB_DISABLE_UPDATE_CHECK=1 && \
-        hf download VAST-AI/SkinTokens experiments/skin_vae_2_10_32768/last.ckpt \
-            experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt --local-dir . && \
-        hf download Qwen/Qwen3-0.6B --exclude '*.bin' --exclude '*.safetensors' --local-dir models/Qwen3-0.6B"
-
-    podman cp "$SCRIPT_DIR/custom_files/SkinTokens/skintokens_webui.py" "rocm:/AI/$FOLDER/skintokens_webui.py"
-    basic_run "$REPO" "python skintokens_webui.py --ip 0.0.0.0 --port 7860"
-}
-
 # LATO.2
 install_lato2(){
     REPO="https://github.com/LoHhhha/LATO.2"
@@ -1297,6 +1291,7 @@ install_lato2(){
     # spconv, torch-scatter and o_voxel's CUDA parts come from below; flash-attn is AMD's ROCm build
     FRESH_SOURCE="easydict einops gradio huggingface_hub kornia ninja numpy open3d opencv-python-headless pillow plyfile psutil safetensors setuptools timm tqdm transformers>=4.57,<5 trimesh zstandard" \
         FRESH_EXTRA="$VLLM_ROCM_BASE/vllm/flash-attn/$VLLM_ROCM_FLASH" basic_requirements "$REPO"
+    flash_attn_triton_patch "$FOLDER" || return 1
 
     # spconv and torch_scatter are CUDA-only: pure-PyTorch stand-ins with the same API (the sparse convolutions
     # run through the torchsparse one, selected with SPARSE_BACKEND=torchsparse in the UI; it reads the

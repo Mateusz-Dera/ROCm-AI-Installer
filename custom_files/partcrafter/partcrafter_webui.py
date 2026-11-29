@@ -41,23 +41,23 @@ MAX_NUM_PARTS = 16
 
 def load_models():
     global pipe, rmbg_net
-    
+
     if pipe is not None and rmbg_net is not None:
         return
-    
+
     partcrafter_weights_dir = "pretrained_weights/PartCrafter"
     rmbg_weights_dir = "pretrained_weights/RMBG-1.4"
-    
+
     if not os.path.exists(partcrafter_weights_dir):
         snapshot_download(repo_id="wgsxm/PartCrafter", local_dir=partcrafter_weights_dir)
     if not os.path.exists(rmbg_weights_dir):
         snapshot_download(repo_id="briaai/RMBG-1.4", local_dir=rmbg_weights_dir)
-    
+
     rmbg_net = BriaRMBG.from_pretrained(rmbg_weights_dir).to(device)
     rmbg_net.eval()
-    
+
     pipe = PartCrafterPipeline.from_pretrained(partcrafter_weights_dir).to(device, dtype)
-    
+
     if device == "cuda":
         torch.cuda.empty_cache()
 
@@ -73,7 +73,7 @@ def run_triposg(
     use_flash_decoder: bool = False,
     rmbg: bool = False,
 ) -> Tuple[List[trimesh.Trimesh], Image.Image]:
-    
+
     if rmbg:
         img_pil = prepare_image(image_input, bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=rmbg_net)
     else:
@@ -81,7 +81,7 @@ def run_triposg(
             img_pil = Image.open(image_input)
         else:
             img_pil = image_input
-    
+
     start_time = time.time()
     outputs = pipe(
         image=[img_pil] * num_parts,
@@ -94,11 +94,11 @@ def run_triposg(
         use_flash_decoder=use_flash_decoder,
     ).meshes
     end_time = time.time()
-    
+
     for i in range(len(outputs)):
         if outputs[i] is None:
             outputs[i] = trimesh.Trimesh(vertices=[[0, 0, 0]], faces=[[0, 0, 0]])
-    
+
     return outputs, img_pil, end_time - start_time
 
 def generate_parts(
@@ -114,12 +114,12 @@ def generate_parts(
 ):
     if image is None:
         return None, None, None, None, "Please upload an image first."
-    
+
     try:
         load_models()
-        
+
         set_seed(seed)
-        
+
         outputs, processed_image, inference_time = run_triposg(
             image_input=image,
             num_parts=num_parts,
@@ -130,60 +130,60 @@ def generate_parts(
             use_flash_decoder=use_flash_decoder,
             rmbg=remove_background,
         )
-        
+
         temp_dir = tempfile.mkdtemp()
-        
+
         part_files = []
         for i, mesh in enumerate(outputs):
             part_path = os.path.join(temp_dir, f"part_{i:02}.glb")
             mesh.export(part_path)
             part_files.append(part_path)
-        
+
         merged_mesh = get_colored_mesh_composition(outputs)
         merged_path = os.path.join(temp_dir, "object.glb")
         merged_mesh.export(merged_path)
-        
+
         rendered_image = None
         rendered_gif = None
         if render_output:
             num_views = 36
             radius = 4
             fps = 18
-            
+
             rendered_images = render_views_around_mesh(
                 merged_mesh,
                 num_views=num_views,
                 radius=radius,
             )
-            
+
             rendered_normals = render_normal_views_around_mesh(
                 merged_mesh,
                 num_views=num_views,
                 radius=radius,
             )
-            
+
             rendered_grids = make_grid_for_images_or_videos(
                 [
                     [processed_image] * num_views,
                     rendered_images,
                     rendered_normals,
-                ], 
+                ],
                 nrow=3
             )
-            
+
             rendered_image = rendered_images[0]
-            
+
             gif_path = os.path.join(temp_dir, "rendering.gif")
             export_renderings(rendered_images, gif_path, fps=fps)
             rendered_gif = gif_path
-        
+
         if device == "cuda":
             torch.cuda.empty_cache()
-        
+
         status_msg = f"Generated {len(outputs)} parts in {inference_time:.2f} seconds"
-        
+
         return merged_path, rendered_image, rendered_gif, part_files, status_msg
-        
+
     except Exception as e:
         if device == "cuda":
             torch.cuda.empty_cache()
@@ -192,7 +192,7 @@ def generate_parts(
 with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
     gr.Markdown("# PartCrafter")
     gr.Markdown("Generate 3D parts from a single image using PartCrafter")
-    
+
     with gr.Row():
         with gr.Column(scale=1):
             input_image = gr.Image(
@@ -200,7 +200,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                 type="pil",
                 height=300
             )
-            
+
             num_parts = gr.Slider(
                 minimum=1,
                 maximum=MAX_NUM_PARTS,
@@ -208,7 +208,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                 step=1,
                 label="Number of Parts"
             )
-            
+
             with gr.Accordion("Advanced Settings", open=False):
                 seed = gr.Slider(
                     minimum=0,
@@ -217,7 +217,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                     step=1,
                     label="Seed"
                 )
-                
+
                 num_tokens = gr.Slider(
                     minimum=256,
                     maximum=2048,
@@ -225,7 +225,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                     step=256,
                     label="Number of Tokens"
                 )
-                
+
                 num_inference_steps = gr.Slider(
                     minimum=10,
                     maximum=100,
@@ -233,7 +233,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                     step=5,
                     label="Inference Steps"
                 )
-                
+
                 guidance_scale = gr.Slider(
                     minimum=1.0,
                     maximum=15.0,
@@ -241,54 +241,54 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
                     step=0.5,
                     label="Guidance Scale"
                 )
-                
+
                 use_flash_decoder = gr.Checkbox(
                     label="Use Flash Decoder",
                     value=False
                 )
-                
+
                 remove_background = gr.Checkbox(
                     label="Remove Background",
                     value=False
                 )
-                
+
                 render_output = gr.Checkbox(
                     label="Render Output",
                     value=True
                 )
-            
+
             generate_btn = gr.Button("Generate Parts", variant="primary")
-        
+
         with gr.Column(scale=2):
             status_text = gr.Textbox(
                 label="Status",
                 interactive=False
             )
-            
+
             with gr.Row():
                 with gr.Column():
                     merged_model = gr.File(
                         label="Merged Model (GLB)",
                         file_types=[".glb"]
                     )
-                    
+
                     part_files = gr.File(
                         label="Individual Parts (GLB)",
                         file_count="multiple",
                         file_types=[".glb"]
                     )
-                
+
                 with gr.Column():
                     rendered_image = gr.Image(
                         label="Rendered View",
                         height=300
                     )
-                    
+
                     rendered_gif = gr.File(
                         label="Rendered Animation (GIF)",
                         file_types=[".gif"]
                     )
-    
+
     generate_btn.click(
         fn=generate_parts,
         inputs=[
@@ -310,7 +310,7 @@ with gr.Blocks(title="PartCrafter", theme=gr.themes.Soft()) as demo:
             status_text
         ]
     )
-    
+
     gr.Examples(
         examples=[
             ["assets/images/np3_2f6ab901c5a84ed6bbdf85a67b22a2ee.png", 3, 0, 1024, 50, 7.0, False, False, True],

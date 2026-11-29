@@ -99,7 +99,7 @@ if __name__ == "__main__":
 
     try:
         rmbg_net = BriaRMBG.from_pretrained(rmbg_weights_dir).to(device)
-        rmbg_net.eval() 
+        rmbg_net.eval()
         if device == "cuda":
             torch.cuda.empty_cache()
     except Exception as e:
@@ -142,16 +142,16 @@ if __name__ == "__main__":
 
     if not os.path.exists(args.output_dir):
         os.makedirs(args.output_dir)
-    
+
     if args.tag is None:
         args.tag = time.strftime("%Y%m%d_%H_%M_%S")
-    
+
     export_dir = os.path.join(args.output_dir, args.tag)
     os.makedirs(export_dir, exist_ok=True)
 
     for i, mesh in enumerate(outputs):
         mesh.export(os.path.join(export_dir, f"part_{i:02}.glb"))
-    
+
     merged_mesh = get_colored_mesh_composition(outputs)
     merged_mesh.export(os.path.join(export_dir, "object.glb"))
     print(f"Generated {len(outputs)} parts and saved to {export_dir}")
@@ -176,7 +176,7 @@ if __name__ == "__main__":
                 [processed_image] * num_views,
                 rendered_images,
                 rendered_normals,
-            ], 
+            ],
             nrow=3
         )
         export_renderings(
@@ -200,8 +200,7 @@ if __name__ == "__main__":
         rendered_normal.save(os.path.join(export_dir, "rendering_normal.png"))
         rendered_grid.save(os.path.join(export_dir, "rendering_grid.png"))
         print("Rendering done.")
-    
+
     if device == "cuda":
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
-

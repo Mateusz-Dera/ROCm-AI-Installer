@@ -374,7 +374,7 @@ reset_backup_tracking() {
 generate_backup_summary() {
     local operation="$1"  # "Backup" or "Restore"
     local summary_msg=""
-    
+
     if [[ ${#failed_backups[@]} -gt 0 ]]; then
         summary_msg="Failed to ${operation,,}:\n"
         for item in "${failed_backups[@]}"; do
@@ -382,21 +382,21 @@ generate_backup_summary() {
         done
         summary_msg+="\n"
     fi
-    
+
     if [[ ${#successful_backups[@]} -gt 0 ]]; then
         summary_msg+="Successfully ${operation,,}d:\n"
         for item in "${successful_backups[@]}"; do
             summary_msg+="• $item\n"
         done
     fi
-    
+
     local summary_title="$operation Summary"
     if [[ ${#failed_backups[@]} -eq 0 && ${#successful_backups[@]} -gt 0 ]]; then
         summary_title="$operation Summary - All Successful"
     elif [[ ${#successful_backups[@]} -eq 0 ]]; then
         summary_title="$operation Summary - All Failed"
     fi
-    
+
     if [[ -n "$summary_msg" ]]; then
         whiptail --title "$summary_title" --msgbox "$summary_msg" 22 70
     else
